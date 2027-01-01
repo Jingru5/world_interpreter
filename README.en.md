@@ -10,7 +10,7 @@ This repository is the complete V1 MVP implementation: a React + Vite PWA fronte
 
 The app uses **BYOK (Bring Your Own Key)**: each user enters a Gemini API Key obtained from [Google AI Studio](https://aistudio.google.com/apikey) under **Settings → AI Key** in their own browser. The key is stored only in the local browser (`localStorage`), sent to the Worker on each request in the `x-gemini-api-key` header, and used by the Worker only for that single Gemini call. **The Worker stores no server-side key and never logs or stores users' keys**, so the deployer bears no AI usage cost.
 
-**Live**: frontend <https://look-understand.pages.dev> · API Worker <https://look-understand-api.<subdomain>.workers.dev> · source repository <https://github.com/Jingru5/world_interpreter>.
+**Live**: frontend <https://look-understand.pages.dev> · source repository <https://github.com/Jingru5/world_interpreter>.
 
 ## Features
 
@@ -109,7 +109,7 @@ Sub-package scripts: `npm run icons -w frontend` (regenerate PWA icons, requires
 
 ## Deploying to Cloudflare
 
-> Current live instance: site <https://look-understand.pages.dev> · API Worker <https://look-understand-api.<subdomain>.workers.dev>. Follow these steps to deploy to your own account.
+> Current live site: <https://look-understand.pages.dev>. Follow these steps to deploy to your own Cloudflare account (Wrangler prints the API Worker URL after deployment).
 
 ### 1. Worker backend
 

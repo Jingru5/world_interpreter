@@ -10,7 +10,7 @@ AI 视觉翻译与场景解读 PWA：拍下或上传一张照片，自动识别�
 
 应用采用 **BYOK（自带密钥）** 模式：每位用户在自己的浏览器「设置 → AI 密钥」中填写从 [Google AI Studio](https://aistudio.google.com/apikey) 申请的 Gemini API Key。密钥只保存在本机浏览器（`localStorage`），每次请求通过 `x-gemini-api-key` 请求头发给 Worker，再由 Worker 用于这一次 Gemini 调用；**Worker 不保存任何服务端密钥，也不会记录或存储用户的密钥**，因此部署者无需承担 AI 调用费用。
 
-**在线版本**：前端 <https://look-understand.pages.dev> · API Worker <https://look-understand-api.<subdomain>.workers.dev> · 源码仓库 <https://github.com/Jingru5/world_interpreter>。
+**在线版本**：前端 <https://look-understand.pages.dev> · 源码仓库 <https://github.com/Jingru5/world_interpreter>。
 
 ## 功能概览
 
@@ -109,7 +109,7 @@ npm run dev
 
 ## 部署到 Cloudflare
 
-> 当前线上实例：站点 <https://look-understand.pages.dev> · API Worker <https://look-understand-api.<subdomain>.workers.dev>。请按以下步骤部署到自己的账号。
+> 当前线上站点：<https://look-understand.pages.dev>。请按以下步骤部署到自己的 Cloudflare 账号（部署完成后 Wrangler 会输出 API Worker 地址）。
 
 ### 1. Worker 后端
 
