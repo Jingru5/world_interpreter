@@ -22,7 +22,7 @@ describe("loadConfig", () => {
     expect(config.geminiApiBaseUrl).toBe(DEFAULT_GEMINI_BASE_URL);
     expect(config.clientRateLimitPerMinute).toBe(8);
     expect(config.maxImageBytes).toBe(3_000_000);
-    expect(config.requestTimeoutMs).toBe(75_000);
+    expect(config.requestTimeoutMs).toBe(90_000);
     expect(config.allowedOrigins).toEqual(["http://localhost:5173", "http://localhost:4173"]);
     expect(config).not.toHaveProperty("geminiApiKey");
     expect(config).not.toHaveProperty("providerConfigured");

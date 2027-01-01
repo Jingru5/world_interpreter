@@ -19,12 +19,12 @@ export const DEFAULT_GEMINI_FALLBACK_MODELS = [
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
 export const DEFAULT_THINKING_LEVEL = "low";
 /**
- * Total Gemini timeout budget for one analyze/followup request (retries and all fallback models
- * share it). Harder images can make Gemini 3.8 Flash think for 45s+; 75s stays below
- * Cloudflare's ~90s outbound-fetch cutoff while leaving the browser client (110s) room to
- * receive the error.
+ * Total Gemini timeout budget for one analyze/followup request (primary retries and all fallback
+ * models share it). Harder images can make Gemini 3.8 Flash think for 45s+, so the budget is 90s
+ * while the browser client waits 130s. Inside this budget each model gets its own slice (see
+ * worker/src/ai/gemini.ts) so a slow primary still leaves room for faster fallback models.
  */
-export const DEFAULT_REQUEST_TIMEOUT_MS = 75_000;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 90_000;
 export const DEFAULT_ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173";
 
 const THINKING_LEVELS = new Set(["minimal", "low", "medium", "high"]);

@@ -287,6 +287,22 @@ describe("ResultView follow-up questions", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("shows a follow-up specific hint when the follow-up times out", async () => {
+    const user = userEvent.setup();
+    askFollowupMock.mockRejectedValueOnce(
+      new ApiClientError("AI_TIMEOUT", "AI 响应超时了，请稍后重试。", { status: 504 }),
+    );
+    renderResult();
+
+    await user.click(screen.getByRole("button", { name: "汤底是怎么做的？" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("AI 响应超时了，请稍后重试。");
+    expect(alert).toHaveTextContent("追问偶尔需要更长时间");
+    expect(alert).not.toHaveTextContent("复杂图片分析时间会更长");
+    expect(within(alert).getByRole("button", { name: "重试" })).toBeInTheDocument();
+  });
+
   it("keeps the question visible when the follow-up request fails", async () => {
     const user = userEvent.setup();
     askFollowupMock.mockRejectedValueOnce(

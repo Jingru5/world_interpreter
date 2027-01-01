@@ -7,7 +7,7 @@
 - `npm run dev`：concurrently 启动 worker(8787) + frontend(5173)
 - `npm run dev:worker` / `npm run dev:frontend`：单独启动
 - `npm run typecheck`：shared → worker → frontend 依次 `tsc --noEmit`
-- `npm run test`：worker（8 文件/120 测）→ frontend（18 文件/209 测）
+- `npm run test`：worker（8 文件/126 测）→ frontend（18 文件/210 测）
 - `npm run build`：前端 `tsc + vite build`（生成 dist/sw.js + manifest）→ worker `wrangler deploy --dry-run --outdir dist`
 - `npm run check`：typecheck + test + build（全量验证，约 1–2 分钟）
 - `npm run deploy:worker`：`wrangler deploy`

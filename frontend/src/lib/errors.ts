@@ -43,7 +43,7 @@ const FALLBACK_MESSAGES: Record<string, string> = {
  * Converts any thrown value into a user-facing Chinese message with a retry hint.
  * Server-provided messages are already user-safe Chinese; network/timeout errors are mapped locally.
  */
-export function describeError(error: unknown, _kind: "analyze" | "followup" = "analyze"): UserFacingError {
+export function describeError(error: unknown, kind: "analyze" | "followup" = "analyze"): UserFacingError {
   if (error instanceof ApiClientError) {
     switch (error.code) {
       case "NETWORK_ERROR":
@@ -52,7 +52,10 @@ export function describeError(error: unknown, _kind: "analyze" | "followup" = "a
         return {
           code: error.code,
           message: error.message,
-          hint: "图片分析可能需要一点时间，请确认网络稳定后重试。",
+          hint:
+            kind === "followup"
+              ? "追问可能需要一点时间，请确认网络稳定后重试。"
+              : "图片分析可能需要一点时间，请确认网络稳定后重试。",
           retryable: true,
         };
       case "ABORTED":
@@ -72,7 +75,10 @@ export function describeError(error: unknown, _kind: "analyze" | "followup" = "a
     } else if (code === "API_KEY_REQUIRED" || code === "API_KEY_INVALID") {
       result.hint = "请前往「设置 → AI 密钥」检查密钥后重试。";
     } else if (code === "AI_TIMEOUT") {
-      result.hint = "复杂图片分析时间会更长；请点击「重试」再试一次，或换一张主体更清晰的照片。";
+      result.hint =
+        kind === "followup"
+          ? "追问偶尔需要更长时间；请点击「重试」再试一次，或把问题写得简短一些。"
+          : "复杂图片分析时间会更长；请点击「重试」再试一次，或换一张主体更清晰的照片。";
     } else if (code === "AI_INVALID_RESPONSE") {
       result.hint = "再次尝试通常可以解决。";
     } else if (code === "IMAGE_UNCLEAR") {

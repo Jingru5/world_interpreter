@@ -63,6 +63,14 @@ describe("describeError", () => {
     expect(timeout.hint).toContain("重试");
     expect(timeout.hint).toContain("复杂图片");
 
+    const followupTimeout = describeError(
+      new ApiClientError("AI_TIMEOUT", "AI 响应超时了，请稍后重试。", { status: 504 }),
+      "followup",
+    );
+    expect(followupTimeout.retryable).toBe(true);
+    expect(followupTimeout.hint).toContain("追问");
+    expect(followupTimeout.hint).not.toContain("复杂图片");
+
     const invalid = describeError(new ApiClientError("AI_INVALID_RESPONSE", "AI 返回的结果不完整，请重试。"));
     expect(invalid.retryable).toBe(true);
     expect(invalid.hint).toBeTruthy();
@@ -82,6 +90,9 @@ describe("describeError", () => {
       retryable: true,
     });
     expect(describeError(new ApiClientError("TIMEOUT", "请求超时了，请检查网络后重试。")).hint).toBeTruthy();
+    expect(describeError(new ApiClientError("TIMEOUT", "请求超时了，请检查网络后重试。"), "followup").hint).toContain(
+      "追问",
+    );
     expect(describeError(new ApiClientError("ABORTED", "请求已取消。"))).toMatchObject({ code: "ABORTED", retryable: true });
     expect(describeError(new ApiClientError("BAD_RESPONSE", "服务返回了无法识别的内容，请稍后重试。"))).toMatchObject({
       code: "BAD_RESPONSE",

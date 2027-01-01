@@ -82,12 +82,12 @@ npm run dev
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | 主 Gemini 模型；可按需修改（也会用于「测试密钥」的模型查询） |
-| `GEMINI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite` | 有序备用模型列表（逗号分隔，最多 8 个，去重并忽略与主模型相同的项）：主模型返回 404/408/429/5xx（如 503 需求过高、密钥配额/频率受限）或网络失败时按顺序各尝试一次，各模型配额独立（按 AI Studio 免费层：`gemini-3.6-flash` 5 RPM/250K TPM/20 RPD、`gemini-3.5-flash-lite` 15 RPM/250K TPM/500 RPD、`gemini-3.1-flash-lite` 15 RPM/250K TPM/500 RPD，合计约 40 RPM / 1040 RPD）；设为空、`off`、`none` 或 `false` 关闭；旧变量 `GEMINI_FALLBACK_MODEL` 在新变量未设置时仍作为单项兼容别名生效。备用请求仍只使用请求头中的用户密钥 |
+| `GEMINI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite` | 有序备用模型列表（逗号分隔，最多 8 个，去重并忽略与主模型相同的项）：主模型返回 404/408/429/5xx（如 503 需求过高、密钥配额/频率受限）、网络失败，或在自身时间片内超时且总预算仍充足时，按顺序各尝试一次；各模型配额独立（按 AI Studio 免费层：`gemini-3.6-flash` 5 RPM/250K TPM/20 RPD、`gemini-3.5-flash-lite` 15 RPM/250K TPM/500 RPD、`gemini-3.1-flash-lite` 15 RPM/250K TPM/500 RPD，合计约 40 RPM / 1040 RPD）；设为空、`off`、`none` 或 `false` 关闭；旧变量 `GEMINI_FALLBACK_MODEL` 在新变量未设置时仍作为单项兼容别名生效。备用请求仍只使用请求头中的用户密钥 |
 | `GEMINI_THINKING_LEVEL` | `low` | `minimal` / `low` / `medium` / `high`；设为空、`off`、`none` 或 `false` 时不发送 `thinkingConfig` |
 | `CLIENT_RATE_LIMIT_PER_MINUTE` | `8` | 每个客户端（按 CF 连接 IP 哈希）每分钟请求上限，`/api/analyze`、`/api/followup`、`/api/verify-key` 共用；缺少或格式错误的密钥不计入 |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:4173` | 允许跨域调用的前端源（逗号分隔，`*` 表示全部）；CORS 允许 `content-type` 与 `x-gemini-api-key` 请求头 |
 | `MAX_IMAGE_BYTES`（可选） | `3000000` | 单张图片解码后字节上限（50,000 – 10,000,000） |
-| `REQUEST_TIMEOUT_MS`（可选） | `75000` | 单次分析/追问的 Gemini 总超时预算（含重试与所有备用模型，3,000 – 110,000）；复杂图片可能思考 45 秒以上，过短会误报超时。需小于前端请求超时（110,000） |
+| `REQUEST_TIMEOUT_MS`（可选） | `90000` | 单次分析/追问的 Gemini 总超时预算（3,000 – 110,000），含主模型重试与所有备用模型。总预算内按模型分片：分析主模型最多 65 秒、追问主模型最多 40 秒、每个备用模型最多 25 秒；主模型过慢时提前切换备用模型，避免追问一直等到总超时。需小于前端请求超时（130,000） |
 | `GEMINI_API_BASE_URL`（可选） | `https://generativelanguage.googleapis.com` | 仅用于代理或本地 mock 调试 |
 
 **密钥（BYOK）**：Worker 不再读取 `GEMINI_API_KEY`，也没有 `DAILY_REQUEST_LIMIT` / `GLOBAL_RATE_LIMIT_PER_MINUTE` / `USAGE_KV` 等配置。所有 `/api/analyze`、`/api/followup`、`/api/verify-key` 请求必须在 `x-gemini-api-key` 请求头携带用户自己的 Gemini API Key（20–200 位字母、数字、点（.）、下划线或连字符，兼容旧版 `AIza…` 与 Google AI Studio 新版 `AQ.…` 密钥）。Worker 会校验格式、按请求创建使用该密钥的上游请求，并把它放在 `x-goog-api-key` 请求头发给 Gemini；密钥不会进入请求体、URL、Cookie、日志、错误信息或 `UserContext`。上游返回 401/403 或无效密钥响应时，Worker 统一映射为 `API_KEY_INVALID`（401）并去除任何密钥片段。
@@ -160,7 +160,7 @@ npx wrangler pages deploy frontend/dist --project-name=look-understand --branch=
 
 成功：`{ "ok": true, "data": ..., "meta"?: { requestId } }`；失败：`{ "ok": false, "error": { code, message, retryAfterSeconds? } }`，`message` 始终是简体中文。
 
-错误码：`API_KEY_REQUIRED`(401)、`API_KEY_INVALID`(401)、`INVALID_REQUEST`(400)、`INVALID_IMAGE`(400)、`IMAGE_TOO_LARGE`(413)、`PAYLOAD_TOO_LARGE`(413)、`IMAGE_UNCLEAR`(422)、`AI_BLOCKED`(422)、`RATE_LIMITED`(429)、`QUOTA_EXCEEDED`(429)、`AI_UNAVAILABLE`(502)、`AI_TIMEOUT`(504)、`AI_INVALID_RESPONSE`(502)、`NOT_FOUND`(404)、`INTERNAL`(500)。前端还会在本地产生 `API_KEY_REQUIRED` / `API_KEY_INVALID`（无密钥或格式错误时不发请求），以及 `NETWORK_ERROR`、`TIMEOUT`、`ABORTED`、`BAD_RESPONSE`。Gemini 返回 429 时，主模型失败后会自动按顺序尝试 `GEMINI_FALLBACK_MODELS` 中的备用模型（每个模型 1 次）；若仍失败，`QUOTA_EXCEEDED` 会根据上游 `quotaId` 区分「今日额度已用完」与「请求频率已达上限」，并从 `Retry-After` 或 `RetryInfo.retryDelay` 读取等待时间。
+错误码：`API_KEY_REQUIRED`(401)、`API_KEY_INVALID`(401)、`INVALID_REQUEST`(400)、`INVALID_IMAGE`(400)、`IMAGE_TOO_LARGE`(413)、`PAYLOAD_TOO_LARGE`(413)、`IMAGE_UNCLEAR`(422)、`AI_BLOCKED`(422)、`RATE_LIMITED`(429)、`QUOTA_EXCEEDED`(429)、`AI_UNAVAILABLE`(502)、`AI_TIMEOUT`(504)、`AI_INVALID_RESPONSE`(502)、`NOT_FOUND`(404)、`INTERNAL`(500)。前端还会在本地产生 `API_KEY_REQUIRED` / `API_KEY_INVALID`（无密钥或格式错误时不发请求），以及 `NETWORK_ERROR`、`TIMEOUT`、`ABORTED`、`BAD_RESPONSE`。Gemini 返回 429 时，主模型失败后会自动按顺序尝试 `GEMINI_FALLBACK_MODELS` 中的备用模型（每个模型 1 次）；若仍失败，`QUOTA_EXCEEDED` 会根据上游 `quotaId` 区分「今日额度已用完」与「请求频率已达上限」，并从 `Retry-After` 或 `RetryInfo.retryDelay` 读取等待时间。模型超时也按分片处理：主模型若在自身时间片（分析 65 秒 / 追问 40 秒）内未返回，会中止该模型并尝试备用模型；响应体读取也受时间片约束。全部模型均失败或总预算耗尽时返回 `AI_TIMEOUT`（504）；控制台日志的诊断详情会列出已尝试的模型及各自超时时间。
 
 请求体上限 6 MB；图片只接受 `image/jpeg`、`image/png`、`image/webp` data URL，并会校验 magics bytes 与解码后的字节数。`UserContext` 只包含目标语言、国家/地区/城市级位置、设备本地时间与时区、季节偏好与解释风格，**不包含经纬度**。
 
@@ -180,8 +180,8 @@ npx wrangler pages deploy frontend/dist --project-name=look-understand --branch=
 npm run check   # typecheck + test + build
 ```
 
-- **Worker**：8 个测试文件、120 个测试，覆盖请求校验、图片校验、Prompt、场景 playbook 结构与安全规则、Gemini 适配（结构化输出、重试、统一超时预算、404/408/429/5xx/网络失败时多个备用模型按序降级、去重与主模型排除、非可用性错误不继续降级、全链失败详情合并、429 配额分类与 RetryInfo、限流映射、thought 过滤）、上游错误映射与密钥脱敏、密钥格式校验（含旧版 `AIza…` 与新版 `AQ.…` 密钥）、`/api/verify-key`、按请求创建 Provider、BYOK 路由（缺少/非法密钥不消耗限流、任何日志不回显密钥）、客户端限流与各 API 路由。
-- **前端**：18 个测试文件、209 个测试，覆盖设置（含 API 密钥与字体大小持久化与清洗、`AQ.…` 密钥）、上下文构造、格式化、压缩与缩略图、图片校验、API 客户端（密钥请求头、本地校验、`verifyApiKey`）与错误映射、地理编码、TTS 与语音选择、IndexedDB 历史、本地每日用量计数（太平洋时间午夜重置、损坏数据清洗、仅本地、429 配额提示与成功后清除）、翻译页用量卡片与官方配额链接、设置页「AI 密钥」卡片（保存/显示隐藏/清除/测试密钥/注意事项）与「字体大小」卡片（预览、持久化）、翻译页与结果页的密钥提示、「前往设置」跳转、低置信度重新拍摄提示与结果页字号切换，以及 `App` 的完整交互流程（保存密钥 → 上传 → 预览 → 分析 → 结果 → 追问 → 历史 → 清除）。
+- **Worker**：8 个测试文件、126 个测试，覆盖请求校验、图片校验、Prompt、场景 playbook 结构与安全规则、Gemini 适配（结构化输出、重试、统一超时预算与按模型时间片、主模型超时后利用剩余预算切换备用模型、404/408/429/5xx/网络失败时多个备用模型按序降级、去重与主模型排除、非可用性错误不继续降级、全链失败详情合并、429 配额分类与 RetryInfo、限流映射、thought 过滤）、上游错误映射与密钥脱敏、密钥格式校验（含旧版 `AIza…` 与新版 `AQ.…` 密钥）、`/api/verify-key`、按请求创建 Provider、BYOK 路由（缺少/非法密钥不消耗限流、任何日志不回显密钥）、客户端限流与各 API 路由。
+- **前端**：18 个测试文件、210 个测试，覆盖设置（含 API 密钥与字体大小持久化与清洗、`AQ.…` 密钥）、上下文构造、格式化、压缩与缩略图、图片校验、API 客户端（密钥请求头、本地校验、`verifyApiKey`）与错误映射、地理编码、TTS 与语音选择、IndexedDB 历史、本地每日用量计数（太平洋时间午夜重置、损坏数据清洗、仅本地、429 配额提示与成功后清除）、翻译页用量卡片与官方配额链接、设置页「AI 密钥」卡片（保存/显示隐藏/清除/测试密钥/注意事项）与「字体大小」卡片（预览、持久化）、翻译页与结果页的密钥提示、「前往设置」跳转、追问超时与分析的差异化提示、低置信度重新拍摄提示与结果页字号切换，以及 `App` 的完整交互流程（保存密钥 → 上传 → 预览 → 分析 → 结果 → 追问 → 历史 → 清除）。
 - **构建**：`npm run build` 已通过；生成的 `sw.js` 含 `navigateFallbackDenylist: [/^\/api\//]`，无 `runtimeCaching`，`manifest.webmanifest` / 图标齐全。
 
 开发时还使用 **真实 Chrome（headless，390×844 移动视口）+ `wrangler dev` + 本地 mock Gemini 服务** 做过端到端冒烟：无密钥时被前端拦截并引导到设置、保存测试密钥后上传真实 JPEG → 高清模式压缩 → `/api/analyze`（`x-gemini-api-key` 仅出现在请求头）→ 结果页渲染 → 推荐追问 → `/api/followup` → 历史写入 IndexedDB → 关闭并刷新后恢复 → Service Worker 激活并预缓存应用外壳；控制台无错误。同时验证了缺少密钥返回 401 `API_KEY_REQUIRED`、格式错误返回 401 `API_KEY_INVALID`、`/api/verify-key` 返回 `{ valid: true }`、CORS 预检允许 `x-gemini-api-key`、超过客户端每分钟限额返回 429 与 `retryAfterSeconds`，以及 Worker 日志中不出现密钥。

@@ -30,12 +30,23 @@ export interface GeminiUsage {
   durationMs: number;
 }
 
+/** Default share of the total timeout budget the primary model may use for an analysis. */
+export const DEFAULT_ANALYZE_PRIMARY_TIMEOUT_MS = 65_000;
+/**
+ * Default share of the total timeout budget the primary model may use for a follow-up.
+ * Follow-ups are concise, so a slow primary gets cut off early and the backup chain can answer.
+ */
+export const DEFAULT_FOLLOWUP_PRIMARY_TIMEOUT_MS = 40_000;
+/** Default per-model timeout for each fallback model attempt (capped by the total budget). */
+export const DEFAULT_FALLBACK_ATTEMPT_TIMEOUT_MS = 25_000;
+
 export interface GeminiVisionProviderOptions {
   apiKey: string;
   model: string;
   /**
    * Ordered fallback models tried once each, in order, when the primary model is unavailable
-   * (HTTP 404/408/429/5xx or network failure). Entries equal to `model` or duplicated are ignored.
+   * (HTTP 404/408/429/5xx, a network failure, or a timeout that leaves enough budget).
+   * Entries equal to `model` or duplicated are ignored.
    */
   fallbackModels?: string[];
   /** "minimal" | "low" | "medium" | "high"; empty/undefined omits thinkingConfig. */
@@ -43,6 +54,12 @@ export interface GeminiVisionProviderOptions {
   baseUrl?: string;
   /** Total timeout budget shared by all attempts and fallback models. */
   timeoutMs?: number;
+  /** Max time for the primary model on analyze; defaults to 65s (capped at timeoutMs). */
+  analyzePrimaryTimeoutMs?: number;
+  /** Max time for the primary model on follow-up; defaults to 40s (capped at timeoutMs). */
+  followupPrimaryTimeoutMs?: number;
+  /** Max time for each fallback model attempt; defaults to 25s (capped at timeoutMs). */
+  fallbackTimeoutMs?: number;
   maxAttempts?: number;
   retryDelayMs?: number;
   fetchImpl?: typeof fetch;
@@ -111,8 +128,9 @@ function defaultSleep(ms: number): Promise<void> {
 /**
  * Network failures, 404/408/429/5xx responses may mean the primary model is overloaded,
  * retired, or rate-limited for this key/project while the backup model still has capacity or
- * a separate quota, so trying it once can succeed. Timeouts, bad keys, blocked content, other
- * 4xx responses and malformed outputs are not model-availability issues.
+ * a separate quota, so trying it once can succeed. Bad keys, blocked content, other 4xx
+ * responses and malformed outputs are not model-availability issues. Timeouts are handled
+ * separately: a slow model may fall back only when enough of the total budget remains.
  */
 function isModelAvailabilityError(error: VisionProviderError): boolean {
   if (error.code === "QUOTA_EXCEEDED") return error.upstreamStatus === 429;
@@ -120,6 +138,10 @@ function isModelAvailabilityError(error: VisionProviderError): boolean {
   const status = error.upstreamStatus;
   if (status !== undefined) return status === 404 || status === 408 || status >= 500;
   return error.cause !== undefined;
+}
+
+function canFallBackAfter(error: VisionProviderError): boolean {
+  return error.code === "AI_TIMEOUT" || isModelAvailabilityError(error);
 }
 
 function describeError(error: unknown): string {
@@ -167,6 +189,11 @@ export class GeminiVisionProvider implements VisionProvider {
   private readonly thinkingLevel: string;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly analyzePrimaryTimeoutMs: number;
+  private readonly followupPrimaryTimeoutMs: number;
+  private readonly fallbackTimeoutMs: number;
+  /** Do not start another model unless at least this much of the total budget remains. */
+  private readonly minFallbackBudgetMs: number;
   private readonly maxAttempts: number;
   private readonly retryDelayMs: number;
   private readonly fetchImpl: typeof fetch;
@@ -189,6 +216,19 @@ export class GeminiVisionProvider implements VisionProvider {
     this.thinkingLevel = options.thinkingLevel?.trim() ?? "";
     this.baseUrl = (options.baseUrl ?? DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.analyzePrimaryTimeoutMs = Math.min(
+      this.timeoutMs,
+      Math.max(1, options.analyzePrimaryTimeoutMs ?? DEFAULT_ANALYZE_PRIMARY_TIMEOUT_MS),
+    );
+    this.followupPrimaryTimeoutMs = Math.min(
+      this.timeoutMs,
+      Math.max(1, options.followupPrimaryTimeoutMs ?? DEFAULT_FOLLOWUP_PRIMARY_TIMEOUT_MS),
+    );
+    this.fallbackTimeoutMs = Math.min(
+      this.timeoutMs,
+      Math.max(1, options.fallbackTimeoutMs ?? DEFAULT_FALLBACK_ATTEMPT_TIMEOUT_MS),
+    );
+    this.minFallbackBudgetMs = Math.min(1_000, Math.max(1, Math.floor(this.timeoutMs / 2)));
     this.maxAttempts = Math.max(1, options.maxAttempts ?? 2);
     this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 400);
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -198,13 +238,16 @@ export class GeminiVisionProvider implements VisionProvider {
   }
 
   async analyze(input: AnalyzeInput): Promise<AnalysisResult> {
-    const { raw } = await this.generateJson({
-      kind: "analyze",
-      imageDataUrl: input.image,
-      systemInstruction: ANALYZE_SYSTEM_PROMPT,
-      prompt: buildAnalyzePrompt(input.context),
-      responseSchema: geminiAnalysisResponseSchema,
-    });
+    const { raw } = await this.generateJson(
+      {
+        kind: "analyze",
+        imageDataUrl: input.image,
+        systemInstruction: ANALYZE_SYSTEM_PROMPT,
+        prompt: buildAnalyzePrompt(input.context),
+        responseSchema: geminiAnalysisResponseSchema,
+      },
+      this.analyzePrimaryTimeoutMs,
+    );
 
     const parsed = aiAnalysisSchema.safeParse(raw);
     if (!parsed.success) {
@@ -219,17 +262,20 @@ export class GeminiVisionProvider implements VisionProvider {
   }
 
   async followup(input: FollowupInput): Promise<FollowupResult> {
-    const { raw } = await this.generateJson({
-      kind: "followup",
-      imageDataUrl: input.image,
-      systemInstruction: FOLLOWUP_SYSTEM_PROMPT,
-      prompt: buildFollowupPrompt({
-        context: input.context,
-        previousResult: input.previousResult,
-        question: input.question,
-      }),
-      responseSchema: geminiFollowupResponseSchema,
-    });
+    const { raw } = await this.generateJson(
+      {
+        kind: "followup",
+        imageDataUrl: input.image,
+        systemInstruction: FOLLOWUP_SYSTEM_PROMPT,
+        prompt: buildFollowupPrompt({
+          context: input.context,
+          previousResult: input.previousResult,
+          question: input.question,
+        }),
+        responseSchema: geminiFollowupResponseSchema,
+      },
+      this.followupPrimaryTimeoutMs,
+    );
 
     const parsed = aiFollowupResultSchema.safeParse(raw);
     if (!parsed.success) {
@@ -264,7 +310,10 @@ export class GeminiVisionProvider implements VisionProvider {
     };
   }
 
-  private async generateJson(request: GenerateRequest): Promise<{ raw: unknown }> {
+  private async generateJson(
+    request: GenerateRequest,
+    primaryTimeoutMs: number,
+  ): Promise<{ raw: unknown }> {
     const image = parseImageDataUrl(request.imageDataUrl);
     if (!image) {
       throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.badImage, {
@@ -280,13 +329,26 @@ export class GeminiVisionProvider implements VisionProvider {
     for (let index = 0; index < models.length; index += 1) {
       const model = models[index]!;
       const isFallback = index > 0;
+      const now = this.now();
+      const remainingMs = deadline - now;
+      if (remainingMs <= 0) {
+        if (failures.length > 0) break;
+        throw new VisionProviderError("AI_TIMEOUT", MESSAGES.timeout, {
+          upstreamDetail: "Gemini request deadline exceeded before attempt",
+        });
+      }
+
+      // Every model gets a bounded slice of the shared budget. A slow primary cannot consume
+      // the whole request: once its slice ends, the backup chain still has time to answer.
+      const sliceMs = Math.max(1, Math.min(remainingMs, isFallback ? this.fallbackTimeoutMs : primaryTimeoutMs));
+      const modelDeadline = now + sliceMs;
       try {
         const raw = await this.callModel({
           model,
           request,
           image: { mimeType: image.mimeType, base64: image.base64 },
           maxAttempts: isFallback ? 1 : this.maxAttempts,
-          deadline,
+          deadline: modelDeadline,
           startedAt,
         });
         return { raw };
@@ -294,7 +356,12 @@ export class GeminiVisionProvider implements VisionProvider {
         if (!(error instanceof VisionProviderError)) throw error;
         failures.push({ model, error });
         const hasMoreModels = index < models.length - 1;
-        if (hasMoreModels && isModelAvailabilityError(error)) {
+        const remainingAfterMs = deadline - this.now();
+        if (
+          hasMoreModels &&
+          remainingAfterMs >= this.minFallbackBudgetMs &&
+          canFallBackAfter(error)
+        ) {
           continue;
         }
         if (failures.length > 1) {
@@ -305,6 +372,9 @@ export class GeminiVisionProvider implements VisionProvider {
     }
 
     const lastFailure = failures[failures.length - 1];
+    if (failures.length > 1) {
+      throw this.aggregateFailure(failures);
+    }
     throw (
       lastFailure?.error ??
       new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
@@ -356,8 +426,7 @@ export class GeminiVisionProvider implements VisionProvider {
     let lastError: VisionProviderError | undefined;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      // All attempts and model fallback share one timeout budget so the total request stays
-      // below the frontend timeout and Cloudflare's outbound fetch cutoff.
+      // Each model attempt (and its primary retries) must finish before the model deadline.
       const remainingMs = deadline - this.now();
       if (remainingMs <= 0 || (attempt > 1 && remainingMs < MIN_RETRY_BUDGET_MS)) {
         throw (
@@ -368,99 +437,111 @@ export class GeminiVisionProvider implements VisionProvider {
         );
       }
 
+      const attemptStartedAt = this.now();
       const controller = new AbortController();
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
       }, Math.max(1, remainingMs));
+      const timeoutError = (cause?: unknown): VisionProviderError =>
+        new VisionProviderError("AI_TIMEOUT", MESSAGES.timeout, {
+          ...(cause !== undefined ? { cause } : {}),
+          upstreamDetail: `Gemini request timed out after ${this.now() - attemptStartedAt}ms`,
+        });
 
-      let response: Response;
+      let retryWaitMs = 0;
       try {
-        response = await this.fetchImpl(url, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-goog-api-key": this.apiKey,
-          },
-          body,
-          signal: controller.signal,
-        });
-      } catch (error) {
-        clearTimeout(timer);
-        if (timedOut) {
-          throw new VisionProviderError("AI_TIMEOUT", MESSAGES.timeout, {
-            cause: error,
-            upstreamDetail: "Gemini request timed out",
-          });
-        }
-        lastError = new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
-          cause: error,
-          upstreamDetail: redactSecret(describeError(error), this.apiKey),
-        });
-        if (attempt < maxAttempts) {
-          await this.sleep(this.retryDelayMs * attempt);
-          continue;
-        }
-        throw lastError;
-      }
-      clearTimeout(timer);
-
-      if (response.ok) {
-        let payload: GeminiResponse;
+        let response: Response | undefined;
         try {
-          payload = (await response.json()) as GeminiResponse;
-        } catch (error) {
-          throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
-            cause: error,
-            upstreamStatus: response.status,
-            upstreamDetail: "Gemini response was not valid JSON",
+          response = await this.fetchImpl(url, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-goog-api-key": this.apiKey,
+            },
+            body,
+            signal: controller.signal,
           });
+        } catch (error) {
+          if (timedOut) throw timeoutError(error);
+          lastError = new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+            cause: error,
+            upstreamDetail: redactSecret(describeError(error), this.apiKey),
+          });
+          if (attempt < maxAttempts) retryWaitMs = this.retryDelayMs * attempt;
+          else throw lastError;
         }
-        return this.extractStructuredPayload(payload, request.kind, this.now() - startedAt, model);
+
+        if (retryWaitMs === 0 && response) {
+          if (response.ok) {
+            let payload: GeminiResponse;
+            try {
+              payload = (await response.json()) as GeminiResponse;
+            } catch (error) {
+              if (timedOut) throw timeoutError(error);
+              throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+                cause: error,
+                upstreamStatus: response.status,
+                upstreamDetail: "Gemini response was not valid JSON",
+              });
+            }
+            if (timedOut) throw timeoutError();
+            return this.extractStructuredPayload(payload, request.kind, this.now() - startedAt, model);
+          }
+
+          const errorInfo = await this.readErrorInfo(response);
+          if (timedOut) throw timeoutError();
+
+          if (response.status === 429) {
+            throw new VisionProviderError("QUOTA_EXCEEDED", quotaErrorMessage(errorInfo), {
+              upstreamStatus: 429,
+              upstreamDetail: errorInfo.message,
+              retryAfterSeconds: errorInfo.retryAfterSeconds,
+            });
+          }
+          if (errorInfo.apiKeyInvalid) {
+            throw new VisionProviderError("API_KEY_INVALID", MESSAGES.invalidKey, {
+              upstreamStatus: response.status,
+              upstreamDetail: errorInfo.message,
+            });
+          }
+          if (response.status === 404) {
+            throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+              upstreamStatus: response.status,
+              upstreamDetail: errorInfo.message,
+            });
+          }
+          if (response.status === 408 || response.status >= 500) {
+            lastError = new VisionProviderError(
+              "AI_UNAVAILABLE",
+              response.status === 503 ? MESSAGES.busy : MESSAGES.unavailable,
+              {
+                upstreamStatus: response.status,
+                upstreamDetail: errorInfo.message,
+              },
+            );
+            if (attempt < maxAttempts) retryWaitMs = this.retryDelayMs * attempt;
+            else throw lastError;
+          } else {
+            // Other 4xx responses (e.g. 400 INVALID_ARGUMENT) are not retried.
+            throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.badImage, {
+              upstreamStatus: response.status,
+              upstreamDetail: errorInfo.message,
+            });
+          }
+        }
+      } finally {
+        clearTimeout(timer);
       }
 
-      const errorInfo = await this.readErrorInfo(response);
-
-      if (response.status === 429) {
-        throw new VisionProviderError("QUOTA_EXCEEDED", quotaErrorMessage(errorInfo), {
-          upstreamStatus: 429,
-          upstreamDetail: errorInfo.message,
-          retryAfterSeconds: errorInfo.retryAfterSeconds,
-        });
-      }
-      if (errorInfo.apiKeyInvalid) {
-        throw new VisionProviderError("API_KEY_INVALID", MESSAGES.invalidKey, {
-          upstreamStatus: response.status,
-          upstreamDetail: errorInfo.message,
-        });
-      }
-      if (response.status === 404) {
-        throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
-          upstreamStatus: response.status,
-          upstreamDetail: errorInfo.message,
-        });
-      }
-      if (response.status === 408 || response.status >= 500) {
-        lastError = new VisionProviderError(
-          "AI_UNAVAILABLE",
-          response.status === 503 ? MESSAGES.busy : MESSAGES.unavailable,
-          {
-            upstreamStatus: response.status,
-            upstreamDetail: errorInfo.message,
-          },
+      if (retryWaitMs > 0) {
+        const waitMs = Math.max(
+          0,
+          Math.min(retryWaitMs, deadline - this.now() - MIN_RETRY_BUDGET_MS),
         );
-        if (attempt < maxAttempts) {
-          await this.sleep(this.retryDelayMs * attempt);
-          continue;
-        }
-        throw lastError;
+        if (waitMs > 0) await this.sleep(waitMs);
       }
-      // Other 4xx responses (e.g. 400 INVALID_ARGUMENT) are not retried.
-      throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.badImage, {
-        upstreamStatus: response.status,
-        upstreamDetail: errorInfo.message,
-      });
     }
 
     throw (

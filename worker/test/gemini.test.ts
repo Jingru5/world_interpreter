@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { VisionProviderError } from "../src/ai/errors";
-import { GeminiVisionProvider, type GeminiUsage } from "../src/ai/gemini";
+import {
+  DEFAULT_ANALYZE_PRIMARY_TIMEOUT_MS,
+  DEFAULT_FALLBACK_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_FOLLOWUP_PRIMARY_TIMEOUT_MS,
+  GeminiVisionProvider,
+  type GeminiUsage,
+} from "../src/ai/gemini";
 import {
   SAMPLE_AI_ANALYSIS,
   SAMPLE_AI_FOLLOWUP,
@@ -384,6 +390,183 @@ describe("GeminiVisionProvider.analyze", () => {
 describe("GeminiVisionProvider fallback model", () => {
   const fallbackOptions = { fallbackModels: ["gemini-backup"] };
 
+  function hangingFetch(calls: string[]): typeof fetch {
+    return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(String(input));
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        });
+      });
+    }) as unknown as typeof fetch;
+  }
+
+  it("documents per-model timeout slices inside the shared budget", () => {
+    expect(DEFAULT_ANALYZE_PRIMARY_TIMEOUT_MS).toBe(65_000);
+    expect(DEFAULT_FOLLOWUP_PRIMARY_TIMEOUT_MS).toBe(40_000);
+    expect(DEFAULT_FALLBACK_ATTEMPT_TIMEOUT_MS).toBe(25_000);
+  });
+
+  it("cuts off a slow primary follow-up and finishes on the backup model", async () => {
+    const calls: string[] = [];
+    const usages: GeminiUsage[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(String(input));
+      if (String(input).includes("gemini-test-model")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        });
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_FOLLOWUP));
+    }) as unknown as typeof fetch;
+    const provider = createProvider(fetchImpl, {
+      ...fallbackOptions,
+      timeoutMs: 500,
+      followupPrimaryTimeoutMs: 25,
+      fallbackTimeoutMs: 100,
+      onUsage: (usage) => usages.push(usage),
+    });
+
+    const result = await provider.followup({
+      image: VALID_JPEG_DATA_URL,
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      question: "这道菜辣吗？",
+      context: makeContext({ targetLanguage: "zh-CN" }),
+    });
+
+    expect(result.answer).toContain("不辣");
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-test-model:generateContent",
+      "gemini-backup:generateContent",
+    ]);
+    expect(usages).toHaveLength(1);
+    expect(usages[0]!.model).toBe("gemini-backup");
+  });
+
+  it("cuts off a slow primary analysis and finishes on the backup model", async () => {
+    const calls: string[] = [];
+    const usages: GeminiUsage[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(String(input));
+      if (String(input).includes("gemini-test-model")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        });
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as unknown as typeof fetch;
+    const provider = createProvider(fetchImpl, {
+      ...fallbackOptions,
+      timeoutMs: 500,
+      analyzePrimaryTimeoutMs: 25,
+      fallbackTimeoutMs: 100,
+      onUsage: (usage) => usages.push(usage),
+    });
+
+    const result = await provider.analyze({
+      image: VALID_JPEG_DATA_URL,
+      context: makeContext(),
+      language: "zh-CN",
+    });
+
+    expect(result.title).toBe("豚骨拉面");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain("/models/gemini-backup:generateContent");
+    expect(usages[0]!.model).toBe("gemini-backup");
+  });
+
+  it("gives each fallback its own time slice and reports AI_TIMEOUT when the whole chain times out", async () => {
+    const calls: string[] = [];
+    const fetchImpl = hangingFetch(calls);
+    const provider = createProvider(fetchImpl, {
+      fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
+      timeoutMs: 600,
+      analyzePrimaryTimeoutMs: 25,
+      fallbackTimeoutMs: 25,
+    });
+
+    const error = await expectProviderError(
+      provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+    );
+
+    expect(error.code).toBe("AI_TIMEOUT");
+    expect(error.message).toBe("AI 响应超时了，请稍后重试。");
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-test-model:generateContent",
+      "gemini-backup-1:generateContent",
+      "gemini-backup-2:generateContent",
+    ]);
+    expect(error.upstreamDetail).toContain("primary gemini-test-model");
+    expect(error.upstreamDetail).toContain("fallback gemini-backup-1");
+    expect(error.upstreamDetail).toContain("fallback gemini-backup-2");
+    expect(error.upstreamDetail).toContain("timed out");
+  });
+
+  it("moves past a hanging fallback to the next model when budget remains", async () => {
+    const calls: string[] = [];
+    const usages: GeminiUsage[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("gemini-backup-1")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        });
+      }
+      if (url.includes("gemini-test-model")) {
+        return jsonFetchResponse({ error: { message: "overloaded", status: "UNAVAILABLE" } }, 503);
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as unknown as typeof fetch;
+    const provider = createProvider(fetchImpl, {
+      fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
+      timeoutMs: 2_000,
+      analyzePrimaryTimeoutMs: 1_200,
+      fallbackTimeoutMs: 25,
+      sleep: async () => undefined,
+      onUsage: (usage) => usages.push(usage),
+    });
+
+    const result = await provider.analyze({
+      image: VALID_JPEG_DATA_URL,
+      context: makeContext(),
+      language: "zh-CN",
+    });
+
+    expect(result.title).toBe("豚骨拉面");
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-test-model:generateContent",
+      "gemini-test-model:generateContent",
+      "gemini-backup-1:generateContent",
+      "gemini-backup-2:generateContent",
+    ]);
+    expect(usages[0]!.model).toBe("gemini-backup-2");
+  });
+
+  it("does not start another model when the total budget is nearly exhausted", async () => {
+    const calls: string[] = [];
+    const fetchImpl = hangingFetch(calls);
+    const provider = createProvider(fetchImpl, {
+      ...fallbackOptions,
+      timeoutMs: 80,
+      analyzePrimaryTimeoutMs: 60,
+      fallbackTimeoutMs: 60,
+    });
+
+    const error = await expectProviderError(
+      provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+    );
+
+    expect(error.code).toBe("AI_TIMEOUT");
+    expect(calls).toHaveLength(1);
+  });
+
   it("falls back to the backup model when the primary stays overloaded (503)", async () => {
     const calls: Array<{ url: string; headers: Record<string, string> }> = [];
     const usages: GeminiUsage[] = [];
@@ -598,7 +781,7 @@ describe("GeminiVisionProvider fallback model", () => {
     expect(rateFetch).toHaveBeenCalledTimes(2);
   });
 
-  it("does not fall back on invalid keys, bad requests or timeouts", async () => {
+  it("does not fall back on invalid keys or bad requests, nor on timeouts with no budget left", async () => {
     const invalidKeyFetch = vi.fn(async () =>
       jsonFetchResponse(
         {
