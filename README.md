@@ -79,12 +79,13 @@ npm run dev
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | 使用的 Gemini 模型；可按需修改（也会用于「测试密钥」的模型查询） |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | 主 Gemini 模型；可按需修改（也会用于「测试密钥」的模型查询） |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.6-flash` | 备用模型：主模型返回 404/408/5xx（如 503 需求过高）或网络失败时自动尝试一次；设为空、`off`、`none` 或 `false` 关闭；与主模型相同时自动关闭。备用请求仍只使用请求头中的用户密钥 |
 | `GEMINI_THINKING_LEVEL` | `low` | `minimal` / `low` / `medium` / `high`；设为空、`off`、`none` 或 `false` 时不发送 `thinkingConfig` |
 | `CLIENT_RATE_LIMIT_PER_MINUTE` | `8` | 每个客户端（按 CF 连接 IP 哈希）每分钟请求上限，`/api/analyze`、`/api/followup`、`/api/verify-key` 共用；缺少或格式错误的密钥不计入 |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:4173` | 允许跨域调用的前端源（逗号分隔，`*` 表示全部）；CORS 允许 `content-type` 与 `x-gemini-api-key` 请求头 |
 | `MAX_IMAGE_BYTES`（可选） | `3000000` | 单张图片解码后字节上限（50,000 – 10,000,000） |
-| `REQUEST_TIMEOUT_MS`（可选） | `75000` | 单次 Gemini 请求超时（3,000 – 110,000）；复杂图片可能思考 45 秒以上，过短会误报超时。需小于前端请求超时（110,000） |
+| `REQUEST_TIMEOUT_MS`（可选） | `75000` | 单次分析/追问的 Gemini 总超时预算（含重试与备用模型，3,000 – 110,000）；复杂图片可能思考 45 秒以上，过短会误报超时。需小于前端请求超时（110,000） |
 | `GEMINI_API_BASE_URL`（可选） | `https://generativelanguage.googleapis.com` | 仅用于代理或本地 mock 调试 |
 
 **密钥（BYOK）**：Worker 不再读取 `GEMINI_API_KEY`，也没有 `DAILY_REQUEST_LIMIT` / `GLOBAL_RATE_LIMIT_PER_MINUTE` / `USAGE_KV` 等配置。所有 `/api/analyze`、`/api/followup`、`/api/verify-key` 请求必须在 `x-gemini-api-key` 请求头携带用户自己的 Gemini API Key（20–200 位字母、数字、点（.）、下划线或连字符，兼容旧版 `AIza…` 与 Google AI Studio 新版 `AQ.…` 密钥）。Worker 会校验格式、按请求创建使用该密钥的上游请求，并把它放在 `x-goog-api-key` 请求头发给 Gemini；密钥不会进入请求体、URL、Cookie、日志、错误信息或 `UserContext`。上游返回 401/403 或无效密钥响应时，Worker 统一映射为 `API_KEY_INVALID`（401）并去除任何密钥片段。
@@ -176,7 +177,7 @@ npx wrangler pages deploy frontend/dist --project-name=look-understand --branch=
 npm run check   # typecheck + test + build
 ```
 
-- **Worker**：8 个测试文件、99 个测试，覆盖请求校验、图片校验、Prompt 与安全规则、Gemini 适配（结构化输出、重试、超时、限流映射、thought 过滤）、上游错误映射与密钥脱敏、密钥格式校验（含旧版 `AIza…` 与新版 `AQ.…` 密钥）、`/api/verify-key`、按请求创建 Provider、BYOK 路由（缺少/非法密钥不消耗限流、任何日志不回显密钥）、客户端限流与各 API 路由。
+- **Worker**：8 个测试文件、108 个测试，覆盖请求校验、图片校验、Prompt 与安全规则、Gemini 适配（结构化输出、重试、统一超时预算、备用模型降级、限流映射、thought 过滤）、上游错误映射与密钥脱敏、密钥格式校验（含旧版 `AIza…` 与新版 `AQ.…` 密钥）、`/api/verify-key`、按请求创建 Provider、BYOK 路由（缺少/非法密钥不消耗限流、任何日志不回显密钥）、客户端限流与各 API 路由。
 - **前端**：17 个测试文件、196 个测试，覆盖设置（含 API 密钥与字体大小持久化与清洗、`AQ.…` 密钥）、上下文构造、格式化、压缩与缩略图、图片校验、API 客户端（密钥请求头、本地校验、`verifyApiKey`）与错误映射、地理编码、TTS 与语音选择、IndexedDB 历史、设置页「AI 密钥」卡片（保存/显示隐藏/清除/测试密钥/注意事项）与「字体大小」卡片（预览、持久化）、翻译页与结果页的密钥提示、「前往设置」跳转与结果页字号切换，以及 `App` 的完整交互流程（保存密钥 → 上传 → 预览 → 分析 → 结果 → 追问 → 历史 → 清除）。
 - **构建**：`npm run build` 已通过；生成的 `sw.js` 含 `navigateFallbackDenylist: [/^\/api\//]`，无 `runtimeCaching`，`manifest.webmanifest` / 图标齐全。
 

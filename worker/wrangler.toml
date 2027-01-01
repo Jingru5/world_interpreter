@@ -6,6 +6,9 @@ workers_dev = true
 [vars]
 # Model is configurable; defaults to a current vision-capable Flash model on the free tier.
 GEMINI_MODEL = "gemini-3.8-flash"
+# Backup model tried automatically when the primary returns 5xx/404/408 or a network error.
+# Set to "" or "off" to disable fallback.
+GEMINI_FALLBACK_MODEL = "gemini-3.6-flash"
 # minimal | low | medium | high ("" / "off" omits the thinkingConfig field entirely)
 GEMINI_THINKING_LEVEL = "low"
 # Per-client (hashed CF-Connecting-IP) requests per minute shared by

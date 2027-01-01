@@ -264,14 +264,14 @@ describe("ResultView follow-up questions", () => {
 
   it("shows a Chinese error with retry when the follow-up request fails", async () => {
     const user = userEvent.setup();
-    askFollowupMock.mockRejectedValueOnce(new ApiClientError("AI_UNAVAILABLE", "AI 服务暂时不可用，请稍后重试。", { status: 502 }));
+    askFollowupMock.mockRejectedValueOnce(new ApiClientError("AI_UNAVAILABLE", "AI 服务当前繁忙，请稍后重试。", { status: 502 }));
     askFollowupMock.mockResolvedValueOnce(askSuccess({ answer: "第二次成功了。", language: "zh-CN" }));
     renderResult();
 
     await user.click(screen.getByRole("button", { name: "汤底是怎么做的？" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("AI 服务暂时不可用，请稍后重试。");
+    expect(alert).toHaveTextContent("AI 服务当前繁忙，请稍后重试。");
     expect(within(alert).getByRole("button", { name: "重试" })).toBeInTheDocument();
     expect(within(alert).queryByRole("button", { name: "前往设置" })).not.toBeInTheDocument();
 

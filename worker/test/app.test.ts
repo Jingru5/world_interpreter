@@ -464,6 +464,57 @@ describe("POST /api/analyze", () => {
     expect(captured?.body).not.toContain("longitude");
   });
 
+  it("falls back to GEMINI_FALLBACK_MODEL when the primary model is overloaded", async () => {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), headers: { ...(init?.headers as Record<string, string>) } });
+      if (String(input).includes("gemini-primary")) {
+        return jsonFetchResponse(
+          { error: { code: 503, message: "high demand", status: "UNAVAILABLE" } },
+          503,
+        );
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as typeof fetch;
+    const app = createApp({ fetchImpl, logger: quietLogger, sleep: async () => undefined });
+    const res = await app.request(
+      authPost("/api/analyze", makeAnalyzeBody()),
+      undefined,
+      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODEL: "gemini-backup" }),
+    );
+    expect(res.status).toBe(200);
+    const body = await jsonBody<ApiSuccessBody<AnalysisResult>>(res);
+    expect(body.data.title).toBe("豚骨拉面");
+    expect(calls.map((call) => call.url.split("/models/")[1])).toEqual([
+      "gemini-primary:generateContent",
+      "gemini-primary:generateContent",
+      "gemini-backup:generateContent",
+    ]);
+    for (const call of calls) {
+      expect(call.headers["x-goog-api-key"]).toBe(TEST_API_KEY);
+      expect(call.url).not.toContain(TEST_API_KEY);
+    }
+  });
+
+  it("returns 502 with a busy message when primary and fallback are both overloaded", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(
+        { error: { code: 503, message: "high demand", status: "UNAVAILABLE" } },
+        503,
+      )) as typeof fetch;
+    const app = createApp({ fetchImpl, logger: quietLogger, sleep: async () => undefined });
+    const res = await app.request(
+      authPost("/api/analyze", makeAnalyzeBody()),
+      undefined,
+      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODEL: "gemini-backup" }),
+    );
+    expect(res.status).toBe(502);
+    const body = await jsonBody<ApiErrorBody>(res);
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("AI_UNAVAILABLE");
+    expect(body.error.message).toBe("AI 服务当前繁忙，请稍后重试。");
+  });
+
   it("never logs images, questions, AI content or the API key", async () => {
     const { provider } = createMockProvider();
     const { logger, text } = createCollectingLogger();

@@ -27,9 +27,15 @@ export interface GeminiUsage {
 export interface GeminiVisionProviderOptions {
   apiKey: string;
   model: string;
+  /**
+   * Optional backup model tried once when the primary model is unavailable
+   * (HTTP 404/408/5xx or network failure). Empty/undefined disables fallback.
+   */
+  fallbackModel?: string;
   /** "minimal" | "low" | "medium" | "high"; empty/undefined omits thinkingConfig. */
   thinkingLevel?: string;
   baseUrl?: string;
+  /** Total timeout budget shared by all attempts and the backup model. */
   timeoutMs?: number;
   maxAttempts?: number;
   retryDelayMs?: number;
@@ -77,10 +83,14 @@ const BLOCKED_FINISH_REASONS = new Set([
   "IMAGE_SAFETY",
 ]);
 
+/** Do not start a retry once the remaining request budget is this small. */
+const MIN_RETRY_BUDGET_MS = 1_000;
+
 const MESSAGES = {
   invalidKey: GEMINI_MESSAGES.invalidKey,
   quota: GEMINI_MESSAGES.quota,
   unavailable: GEMINI_MESSAGES.unavailable,
+  busy: GEMINI_MESSAGES.busy,
   badImage: "AI 服务暂时无法处理这张图片，请换一张照片或稍后再试。",
   timeout: GEMINI_MESSAGES.timeout,
   blocked: "AI 无法分析这张图片，请更换一张图片重试。",
@@ -91,6 +101,18 @@ const MESSAGES = {
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Network failures and 404/408/5xx responses may mean the primary model is overloaded or
+ * retired, so trying a different model can succeed. Timeouts, quota, bad keys, blocked
+ * content, other 4xx responses and malformed outputs are not model-availability issues.
+ */
+function isModelAvailabilityError(error: VisionProviderError): boolean {
+  if (error.code !== "AI_UNAVAILABLE") return false;
+  const status = error.upstreamStatus;
+  if (status !== undefined) return status === 404 || status === 408 || status >= 500;
+  return error.cause !== undefined;
 }
 
 function describeError(error: unknown): string {
@@ -134,6 +156,7 @@ function summarizeIssues(error: { issues: Array<{ path: PropertyKey[]; message: 
 export class GeminiVisionProvider implements VisionProvider {
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly fallbackModel: string;
   private readonly thinkingLevel: string;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
@@ -147,6 +170,8 @@ export class GeminiVisionProvider implements VisionProvider {
   constructor(options: GeminiVisionProviderOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
+    const fallbackModel = options.fallbackModel?.trim() ?? "";
+    this.fallbackModel = fallbackModel && fallbackModel !== this.model ? fallbackModel : "";
     this.thinkingLevel = options.thinkingLevel?.trim() ?? "";
     this.baseUrl = (options.baseUrl ?? DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -233,7 +258,65 @@ export class GeminiVisionProvider implements VisionProvider {
       });
     }
 
-    const url = `${this.baseUrl}/v1beta/models/${this.model
+    const startedAt = this.now();
+    const deadline = startedAt + this.timeoutMs;
+    const models = this.fallbackModel ? [this.model, this.fallbackModel] : [this.model];
+    let primaryError: VisionProviderError | undefined;
+
+    for (let index = 0; index < models.length; index += 1) {
+      const model = models[index]!;
+      const isFallback = index > 0;
+      try {
+        const raw = await this.callModel({
+          model,
+          request,
+          image: { mimeType: image.mimeType, base64: image.base64 },
+          maxAttempts: isFallback ? 1 : this.maxAttempts,
+          deadline,
+          startedAt,
+        });
+        return { raw };
+      } catch (error) {
+        if (!(error instanceof VisionProviderError)) throw error;
+        if (!isFallback && models.length > 1 && isModelAvailabilityError(error)) {
+          primaryError = error;
+          continue;
+        }
+        if (isFallback && primaryError) {
+          const detail = redactSecret(
+            `primary ${this.model}: ${primaryError.upstreamDetail ?? primaryError.code}; ` +
+              `fallback ${model}: ${error.upstreamDetail ?? error.code}`,
+            this.apiKey,
+          ).slice(0, 600);
+          throw new VisionProviderError(error.code, error.message, {
+            upstreamStatus: error.upstreamStatus,
+            upstreamDetail: detail,
+            retryAfterSeconds: error.retryAfterSeconds,
+            cause: error.cause,
+          });
+        }
+        throw error;
+      }
+    }
+
+    throw (
+      primaryError ??
+      new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+        upstreamDetail: "Gemini request failed without a response",
+      })
+    );
+  }
+
+  private async callModel(options: {
+    model: string;
+    request: GenerateRequest;
+    image: { mimeType: string; base64: string };
+    maxAttempts: number;
+    deadline: number;
+    startedAt: number;
+  }): Promise<unknown> {
+    const { model, request, image, maxAttempts, deadline, startedAt } = options;
+    const url = `${this.baseUrl}/v1beta/models/${model
       .split("/")
       .map(encodeURIComponent)
       .join("/")}:generateContent`;
@@ -242,15 +325,26 @@ export class GeminiVisionProvider implements VisionProvider {
     );
 
     let lastError: VisionProviderError | undefined;
-    const startedAt = this.now();
 
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      // All attempts and model fallback share one timeout budget so the total request stays
+      // below the frontend timeout and Cloudflare's outbound fetch cutoff.
+      const remainingMs = deadline - this.now();
+      if (remainingMs <= 0 || (attempt > 1 && remainingMs < MIN_RETRY_BUDGET_MS)) {
+        throw (
+          lastError ??
+          new VisionProviderError("AI_TIMEOUT", MESSAGES.timeout, {
+            upstreamDetail: "Gemini request deadline exceeded before attempt",
+          })
+        );
+      }
+
       const controller = new AbortController();
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
-      }, this.timeoutMs);
+      }, Math.max(1, remainingMs));
 
       let response: Response;
       try {
@@ -275,7 +369,7 @@ export class GeminiVisionProvider implements VisionProvider {
           cause: error,
           upstreamDetail: redactSecret(describeError(error), this.apiKey),
         });
-        if (attempt < this.maxAttempts) {
+        if (attempt < maxAttempts) {
           await this.sleep(this.retryDelayMs * attempt);
           continue;
         }
@@ -294,7 +388,7 @@ export class GeminiVisionProvider implements VisionProvider {
             upstreamDetail: "Gemini response was not valid JSON",
           });
         }
-        return { raw: this.extractStructuredPayload(payload, request.kind, this.now() - startedAt) };
+        return this.extractStructuredPayload(payload, request.kind, this.now() - startedAt, model);
       }
 
       const errorInfo = await this.readErrorInfo(response);
@@ -319,11 +413,15 @@ export class GeminiVisionProvider implements VisionProvider {
         });
       }
       if (response.status === 408 || response.status >= 500) {
-        lastError = new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
-          upstreamStatus: response.status,
-          upstreamDetail: errorInfo.message,
-        });
-        if (attempt < this.maxAttempts) {
+        lastError = new VisionProviderError(
+          "AI_UNAVAILABLE",
+          response.status === 503 ? MESSAGES.busy : MESSAGES.unavailable,
+          {
+            upstreamStatus: response.status,
+            upstreamDetail: errorInfo.message,
+          },
+        );
+        if (attempt < maxAttempts) {
           await this.sleep(this.retryDelayMs * attempt);
           continue;
         }
@@ -348,8 +446,9 @@ export class GeminiVisionProvider implements VisionProvider {
     payload: GeminiResponse,
     kind: GenerateRequest["kind"],
     durationMs: number,
+    model: string,
   ): unknown {
-    this.recordUsage(payload, kind, durationMs);
+    this.recordUsage(payload, kind, durationMs, model);
 
     if (payload.error) {
       throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
@@ -414,13 +513,18 @@ export class GeminiVisionProvider implements VisionProvider {
     return { ...info, message: redactSecret(info.message, this.apiKey) };
   }
 
-  private recordUsage(payload: GeminiResponse, kind: GenerateRequest["kind"], durationMs: number): void {
+  private recordUsage(
+    payload: GeminiResponse,
+    kind: GenerateRequest["kind"],
+    durationMs: number,
+    model: string,
+  ): void {
     if (!this.onUsage) return;
     const usage = payload.usageMetadata;
     try {
       this.onUsage({
         kind,
-        model: this.model,
+        model,
         promptTokens: usage?.promptTokenCount ?? 0,
         candidateTokens: usage?.candidatesTokenCount ?? 0,
         totalTokens: usage?.totalTokenCount ?? 0,
