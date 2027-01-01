@@ -174,6 +174,16 @@ describe("location resolution precedence", () => {
     expect(resolved.origin).toBe("unknown");
     expect(resolved.location).toEqual({ country: "未知", region: "", source: "manual" });
     expect(describeResolvedLocation(resolved)).toBe("未设置（暂不结合位置信息）");
+    expect(describeResolvedLocation(resolved, "en")).toBe("Not set (location is not being used yet)");
+  });
+
+  it("describes resolved locations in English when requested", () => {
+    const locked = resolveLocation(
+      withSettings({ autoDetect: true, manualLocked: true, manualLocation: tokyo, detectedLocation: sydneyDetected }),
+    );
+    expect(describeResolvedLocation(locked, "en")).toBe("日本 · 东京都 · 新宿区 (Manual · locked)");
+    const detected = resolveLocation(withSettings({ autoDetect: true, detectedLocation: sydneyDetected }));
+    expect(describeResolvedLocation(detected, "en")).toBe("澳大利亚 · 新南威尔士 · 悉尼 (Auto-detected)");
   });
 
   it("prefers a locked manual location over everything else", () => {

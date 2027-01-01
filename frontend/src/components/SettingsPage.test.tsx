@@ -83,15 +83,16 @@ describe("SettingsPage rendering", () => {
     render(<Harness />);
 
     expect(screen.getByRole("heading", { level: 1, name: "设置" })).toBeInTheDocument();
-    for (const title of ["AI 密钥", "目标语言", "字体大小", "位置", "上下文偏好", "历史记录", "关于与隐私"]) {
+    for (const title of ["AI 密钥", "应用与翻译语言", "字体大小", "位置", "上下文偏好", "历史记录", "关于与隐私"]) {
       expect(screen.getByRole("heading", { level: 2, name: title })).toBeInTheDocument();
     }
 
-    const select = screen.getByLabelText("翻译与解释使用的语言") as HTMLSelectElement;
+    const select = screen.getByLabelText("界面语言与翻译/解释语言") as HTMLSelectElement;
     expect(select.value).toBe("zh-CN");
     expect(within(select).getByRole("option", { name: "简体中文" })).toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "English" })).toBeInTheDocument();
 
-    expect(screen.getByRole("switch", { name: "自动定位" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "自动定位位置" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("switch", { name: "锁定手动位置" })).toHaveAttribute("aria-checked", "false");
 
     const styleGroup = within(screen.getByRole("radiogroup", { name: "解释风格" }));
@@ -124,8 +125,16 @@ describe("SettingsPage rendering", () => {
 
   it("keeps a saved target language selectable even if the server list omits it", () => {
     saveSettings({ ...createDefaultSettings(), targetLanguage: "en" });
-    render(<Harness />);
-    const select = screen.getByLabelText("翻译与解释使用的语言") as HTMLSelectElement;
+    render(
+      <Harness
+        config={{
+          ...DEFAULT_PUBLIC_CONFIG,
+          targetLanguages: [{ code: "zh-CN", label: "简体中文" }],
+          defaultTargetLanguage: "zh-CN",
+        }}
+      />,
+    );
+    const select = screen.getByLabelText("界面语言与翻译/解释语言") as HTMLSelectElement;
     expect(select.value).toBe("en");
     expect(screen.getByRole("option", { name: "en" })).toBeInTheDocument();
   });
@@ -141,8 +150,8 @@ describe("SettingsPage rendering", () => {
     };
     render(<Harness config={config} />);
 
-    await user.selectOptions(screen.getByLabelText("翻译与解释使用的语言"), "ja");
-    expect((screen.getByLabelText("翻译与解释使用的语言") as HTMLSelectElement).value).toBe("ja");
+    await user.selectOptions(screen.getByLabelText("界面语言与翻译/解释语言"), "ja");
+    expect((screen.getByLabelText("界面语言与翻译/解释语言") as HTMLSelectElement).value).toBe("ja");
     expect(storedSettings().targetLanguage).toBe("ja");
   });
 
@@ -150,7 +159,7 @@ describe("SettingsPage rendering", () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    const autoDetect = screen.getByRole("switch", { name: "自动定位" });
+    const autoDetect = screen.getByRole("switch", { name: "自动定位位置" });
     await user.click(autoDetect);
     expect(autoDetect).toHaveAttribute("aria-checked", "false");
     expect(storedSettings().autoDetect).toBe(false);

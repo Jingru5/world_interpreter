@@ -134,4 +134,21 @@ describe("buildSpeechText", () => {
     const script = buildSpeechText(result);
     expect(script.length).toBeLessThanOrEqual(MAX_SPEECH_CHARS);
   });
+
+  it("uses English labels and sentence separators for English results", () => {
+    const result = makeAnalysisResult({
+      title: "Tonkotsu ramen",
+      bottomLine: "It is a rich pork-bone broth ramen.",
+      keyPoints: ["Contains pork.", "Eat while hot."],
+      summary: "A Japanese ramen with a rich pork broth.",
+      sections: [{ heading: "What it is", content: "A classic Japanese ramen." }],
+      warnings: ["Contains pork."],
+    });
+    const script = buildSpeechText(result, "en");
+    expect(script).toContain("Key points: Contains pork. Eat while hot.");
+    expect(script).toContain("What it is. A classic Japanese ramen.");
+    expect(script).toContain("Notes: Contains pork.");
+    expect(script).not.toContain("要点：");
+    expect(script).not.toContain("注意事项：");
+  });
 });

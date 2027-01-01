@@ -2,6 +2,7 @@ import { DEFAULT_PUBLIC_CONFIG, type AnalysisResult, type ApiMeta, type PublicCo
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../i18n";
 import { ApiClientError, analyzeImage } from "../lib/api";
 import type { HistoryEntry } from "../lib/history";
 import { compressImage, createThumbnail, type CompressedImage } from "../lib/image/compress";
@@ -50,6 +51,9 @@ function renderPage(
     history?: HistoryEntry[];
     apiKey?: string;
     onOpenSettings?: () => void;
+    language?: string;
+    targetLanguage?: string;
+    onLanguageChange?: (language: string) => void;
   } = {},
 ) {
   const config: PublicConfig = {
@@ -62,7 +66,7 @@ function renderPage(
   const onAnalyzed = vi.fn();
   const onOpenSettings = options.onOpenSettings ?? vi.fn();
   const apiKey = options.apiKey ?? TEST_KEY;
-  render(
+  const page = (
     <TranslatePage
       config={config}
       apiKey={apiKey}
@@ -71,8 +75,11 @@ function renderPage(
       onSelectEntry={onSelectEntry}
       onAnalyzed={onAnalyzed}
       onOpenSettings={onOpenSettings}
-    />,
+      targetLanguage={options.targetLanguage}
+      onLanguageChange={options.onLanguageChange}
+    />
   );
+  render(options.language ? <I18nProvider language={options.language}>{page}</I18nProvider> : page);
   return { config, apiKey, getContext, onSelectEntry, onAnalyzed, onOpenSettings };
 }
 
@@ -211,6 +218,46 @@ describe("TranslatePage landing", () => {
     renderPage();
 
     expect(screen.getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 0 次");
+  });
+
+  it("offers the shared language selector in the header and reports changes", async () => {
+    const user = userEvent.setup();
+    const onLanguageChange = vi.fn();
+    renderPage({ targetLanguage: "zh-CN", onLanguageChange });
+
+    const select = screen.getByLabelText("应用与翻译语言") as HTMLSelectElement;
+    expect(select.value).toBe("zh-CN");
+    expect(within(select).getByRole("option", { name: "简体中文" })).toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "English" })).toBeInTheDocument();
+
+    await user.selectOptions(select, "en");
+    expect(onLanguageChange).toHaveBeenCalledWith("en");
+  });
+
+  it("renders the landing and usage card in English when the UI language is en", () => {
+    renderPage({ language: "en", targetLanguage: "en", onLanguageChange: vi.fn() });
+
+    expect(screen.getByText("See it. Understand it.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Viewfinder preview" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload photo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Aim · Shoot · Understand/ })).toHaveTextContent(
+      "Tap to open camera",
+    );
+    expect(screen.getByLabelText("Choose a photo to analyze")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "How it works" })).toBeInTheDocument();
+    expect(screen.getByText("Take or upload a photo")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Today's AI usage · local estimate" })).toBeInTheDocument();
+    expect(screen.getByText(/Used today in this browser:/)).toHaveTextContent("Used today in this browser: 0 times");
+    expect(screen.getByText(/AI-generated content may contain errors/)).toBeInTheDocument();
+    const select = screen.getByLabelText("App & translation language") as HTMLSelectElement;
+    expect(select.value).toBe("en");
+  });
+
+  it("uses the singular time unit for a single request in English", () => {
+    recordAiRequest({ storage: window.localStorage, now: new Date() });
+    renderPage({ language: "en", targetLanguage: "en" });
+
+    expect(screen.getByText(/Used today in this browser:/)).toHaveTextContent("Used today in this browser: 1 time");
   });
 });
 

@@ -1,4 +1,5 @@
 import type { AnalysisResult } from "@look-understand/shared";
+import { resolveUiLanguage } from "../i18n/translate";
 
 export const SPEECH_LANG = "zh-CN";
 export const MAX_SPEECH_CHARS = 8000;
@@ -93,27 +94,32 @@ function cleanForSpeech(text: string): string {
 }
 
 /** Builds the spoken script: title, conclusion, key points, summary, sections, then warnings. */
-export function buildSpeechText(result: AnalysisResult): string {
+export function buildSpeechText(result: AnalysisResult, language: string = "zh-CN"): string {
+  const english = resolveUiLanguage(language) === "en";
+  const clean = (text: string) => cleanForSpeech(text);
+  const sentenceEnd = english ? ". " : "。";
   const parts: string[] = [];
-  if (result.title) parts.push(cleanForSpeech(result.title));
-  if (result.bottomLine) parts.push(cleanForSpeech(result.bottomLine));
+  if (result.title) parts.push(clean(result.title));
+  if (result.bottomLine) parts.push(clean(result.bottomLine));
   if (result.keyPoints && result.keyPoints.length > 0) {
-    parts.push(`要点：${result.keyPoints.map(cleanForSpeech).filter(Boolean).join("。")}`);
+    const points = result.keyPoints.map(clean).filter(Boolean).join(sentenceEnd);
+    parts.push(`${english ? "Key points: " : "要点："}${points}`);
   }
-  parts.push(cleanForSpeech(result.summary));
+  parts.push(clean(result.summary));
   for (const section of result.sections) {
-    const heading = cleanForSpeech(section.heading);
-    const content = cleanForSpeech(section.content);
-    if (heading || content) parts.push([heading, content].filter(Boolean).join("。"));
+    const heading = clean(section.heading);
+    const content = clean(section.content);
+    if (heading || content) parts.push([heading, content].filter(Boolean).join(sentenceEnd));
   }
   if (result.warnings && result.warnings.length > 0) {
-    parts.push(`注意事项：${result.warnings.map(cleanForSpeech).join("。")}`);
+    const warnings = result.warnings.map(clean).join(sentenceEnd);
+    parts.push(`${english ? "Notes: " : "注意事项："}${warnings}`);
   }
-  const script = parts
+  let script = parts
     .filter((part) => part.length > 0)
-    .join("。\n")
-    .replace(/。{2,}/g, "。")
-    .replace(/。\n/g, "\n")
-    .trim();
+    .join(english ? ".\n" : "。\n")
+    .replace(english ? /\.{2,}/g : /。{2,}/g, english ? "." : "。");
+  if (!english) script = script.replace(/。\n/g, "\n");
+  script = script.trim();
   return script.length > MAX_SPEECH_CHARS ? script.slice(0, MAX_SPEECH_CHARS) : script;
 }

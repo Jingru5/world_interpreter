@@ -108,6 +108,13 @@ describe("quota notices", () => {
     expect(quotaNoticeText("rate")).toContain("请求频率已达上限");
     expect(quotaNoticeText("unknown")).toContain("请求过多或额度受限");
   });
+
+  it("explains each notice kind in English when requested", () => {
+    expect(quotaNoticeText("daily", "en")).toContain("today's quota may be used up");
+    expect(quotaNoticeText("daily", "en")).toContain("Pacific Time");
+    expect(quotaNoticeText("rate", "en")).toContain("request rate limit reached");
+    expect(quotaNoticeText("unknown", "en")).toContain("too many requests or quota restricted");
+  });
 });
 
 describe("trackAiUsage", () => {

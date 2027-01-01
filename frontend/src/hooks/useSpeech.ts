@@ -30,11 +30,15 @@ function getUtteranceCtor(): UtteranceCtor | null {
   return typeof ctor === "function" ? ctor : null;
 }
 
+const DEFAULT_NO_VOICE_NOTICE = (label: string) =>
+  `未检测到${label}语音，朗读可能没有声音或使用系统默认语音。`;
+
 /** Browser text-to-speech (Web Speech API) with play / pause / resume / stop and cleanup. */
 export function useSpeech(
   text: string,
   lang: string = SPEECH_LANG,
   voiceLabel = "中文",
+  noVoiceNotice: (label: string) => string = DEFAULT_NO_VOICE_NOTICE,
 ): UseSpeechResult {
   const synthRef = useRef<SpeechSynthesis | null>(null);
   const [supported] = useState<boolean>(() => {
@@ -169,9 +173,7 @@ export function useSpeech(
     status,
     hasVoice: choice.hasVoice,
     voicesLoaded,
-    ...(voicesLoaded && !choice.hasVoice
-      ? { notice: `未检测到${voiceLabel}语音，朗读可能没有声音或使用系统默认语音。` }
-      : {}),
+    ...(voicesLoaded && !choice.hasVoice ? { notice: noVoiceNotice(voiceLabel) } : {}),
     toggle,
     stop,
   };

@@ -12,6 +12,19 @@
   gap: 9px;
 }
 
+.languageSelect {
+  margin-left: auto;
+  max-width: 52%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .brandMark {
   width: 30px;
   height: 30px;

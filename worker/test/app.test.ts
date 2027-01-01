@@ -110,7 +110,10 @@ describe("GET /api/config", () => {
     expect(body.data.defaultTargetLanguage).toBe("zh-CN");
     expect(body.data.maxImages).toBe(4);
     expect(body.data.dailyRequestLimit).toBeUndefined();
-    expect(Array.isArray(body.data.targetLanguages)).toBe(true);
+    expect(body.data.targetLanguages).toEqual([
+      { code: "zh-CN", label: "简体中文" },
+      { code: "en", label: "English" },
+    ]);
     expect(body.data.aiDisclosure).toBeTruthy();
     expect(body.data).not.toHaveProperty("geminiApiKey");
     expect(body.data).not.toHaveProperty("providerConfigured");

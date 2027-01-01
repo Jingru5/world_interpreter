@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../i18n";
 import { ApiClientError, translateStaffMessage } from "../lib/api";
 import { loadDailyUsage } from "../lib/usage";
 import { makeAnalysisResult, makeContext } from "../test/fixtures";
@@ -58,19 +59,27 @@ function installSpeech(initialVoices: SpeechSynthesisVoice[] = []): {
   return { spoken, cancel };
 }
 
-function renderCard(overrides: { apiKey?: string; onClose?: () => void; result?: ReturnType<typeof makeAnalysisResult> } = {}) {
+function renderCard(
+  overrides: {
+    apiKey?: string;
+    onClose?: () => void;
+    result?: ReturnType<typeof makeAnalysisResult>;
+    language?: string;
+  } = {},
+) {
   const result = overrides.result ?? makeAnalysisResult();
   const getContext = vi.fn(() => makeContext());
   const onClose = overrides.onClose ?? vi.fn();
-  render(
+  const card = (
     <StaffCard
       result={result}
       apiKey={overrides.apiKey ?? TEST_KEY}
       getContext={getContext}
       maxQuestionLength={300}
       onClose={onClose}
-    />,
+    />
   );
+  render(overrides.language ? <I18nProvider language={overrides.language}>{card}</I18nProvider> : card);
   return { result, getContext, onClose };
 }
 
@@ -84,6 +93,37 @@ afterEach(() => {
 });
 
 describe("StaffCard communication card", () => {
+  it("renders the card chrome in English when the UI language is English", () => {
+    renderCard({
+      language: "en",
+      result: makeAnalysisResult({
+        staffCard: {
+          languageCode: "ja-JP",
+          languageName: "Japanese",
+          greeting: "すみません、翻訳アプリを使っています。",
+          greetingTranslation: "Excuse me, I'm using a translation app.",
+          phrases: [
+            { label: "Ask about pork", text: "この料理に豚肉は入っていますか？", translation: "Does this dish contain pork?" },
+          ],
+        },
+      }),
+    });
+
+    const dialog = screen.getByRole("dialog", { name: "Show staff" });
+    expect(within(dialog).getByText("Japanese")).toBeInTheDocument();
+    expect(within(dialog).getByText("Meaning")).toBeInTheDocument();
+    expect(within(dialog).getByText("Excuse me, I'm using a translation app.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Choose a phrase to show" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Opening" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/Pick a phrase and hand the screen to staff/)).toBeInTheDocument();
+    expect(
+      within(dialog).getByLabelText("What do you want to say? Type in English to create a Japanese staff card"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByPlaceholderText("e.g. I'm allergic to peanuts — please confirm this dish has none"),
+    ).toBeInTheDocument();
+  });
+
   it("shows the local-language greeting and lets the user switch scene phrases", async () => {
     const user = userEvent.setup();
     renderCard();

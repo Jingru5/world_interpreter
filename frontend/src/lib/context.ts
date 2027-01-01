@@ -4,9 +4,17 @@ import {
   type UserContext,
   type UserContextTemporal,
 } from "@look-understand/shared";
+import { resolveUiLanguage } from "../i18n/translate";
 import { resolveLocation, type ResolvedLocation, type Settings } from "./settings";
 
 export type SeasonName = "春季" | "夏季" | "秋季" | "冬季";
+
+const SEASON_NAMES_EN: Record<SeasonName, string> = {
+  春季: "Spring",
+  夏季: "Summer",
+  秋季: "Autumn",
+  冬季: "Winter",
+};
 
 const SOUTHERN_COUNTRY_CODES = new Set([
   "AU", "NZ", "AR", "CL", "BR", "ZA", "PE", "UY", "PY", "BO", "EC", "GY", "SR",
@@ -106,6 +114,7 @@ export function buildTemporal(
   now: Date,
   resolved: ResolvedLocation,
   timeZone?: string,
+  language: string = "zh-CN",
 ): UserContextTemporal {
   const temporal: UserContextTemporal = {
     localDateTime: formatLocalDateTime(now),
@@ -115,7 +124,7 @@ export function buildTemporal(
     country: resolved.origin === "unknown" ? "" : resolved.location.country,
     countryCode: resolved.countryCode,
   });
-  if (season) temporal.season = season;
+  if (season) temporal.season = resolveUiLanguage(language) === "en" ? SEASON_NAMES_EN[season] : season;
   return temporal;
 }
 
@@ -133,10 +142,15 @@ export function buildUserContext(input: BuildUserContextInput): UserContext {
   const { settings, now = new Date(), timeZone } = input;
   const resolved = resolveLocation(settings);
   const targetLanguage = settings.targetLanguage.trim() || DEFAULT_TARGET_LANGUAGE;
+  const language = resolveUiLanguage(targetLanguage);
+  const location =
+    language === "en" && resolved.origin === "unknown"
+      ? { country: "Unknown", region: "", source: "manual" as const }
+      : resolved.location;
   return {
     targetLanguage,
-    location: resolved.location,
-    temporal: buildTemporal(now, resolved, timeZone),
+    location,
+    temporal: buildTemporal(now, resolved, timeZone, language),
     preferences: { ...DEFAULT_CONTEXT_PREFERENCES, ...settings.preferences },
   };
 }

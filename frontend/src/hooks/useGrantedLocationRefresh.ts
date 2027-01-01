@@ -26,7 +26,7 @@ export function useGrantedLocationRefresh(
       const permission = await getGeolocationPermission();
       if (permission !== "granted" || cancelled) return;
       try {
-        const { place } = await locateDevice();
+        const { place } = await locateDevice({ language: settings.targetLanguage });
         if (cancelled) return;
         updateSettings({
           detectedLocation: {
@@ -45,5 +45,5 @@ export function useGrantedLocationRefresh(
     return () => {
       cancelled = true;
     };
-  }, [settings.autoDetect, settings.detectedLocation, updateSettings]);
+  }, [settings.autoDetect, settings.detectedLocation, settings.targetLanguage, updateSettings]);
 }

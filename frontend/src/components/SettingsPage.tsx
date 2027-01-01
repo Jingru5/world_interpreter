@@ -6,6 +6,7 @@ import {
   type UserContextPreferences,
 } from "@look-understand/shared";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 import { fetchHealth, verifyApiKey } from "../lib/api";
 import { describeError } from "../lib/errors";
 import { cx } from "../lib/format";
@@ -55,6 +56,15 @@ const FONT_SIZE_OPTIONS: { value: ResponseFontSize; label: string; hint: string 
   { value: "xlarge", label: "特大", hint: "适合长辈" },
 ];
 
+const COUNTRY_OPTIONS_EN = [
+  "China", "Japan", "South Korea", "Thailand", "Singapore", "Malaysia", "Vietnam", "Indonesia", "Philippines", "India",
+  "United Arab Emirates", "Turkey", "Israel", "Saudi Arabia", "United States", "Canada", "Mexico", "Brazil", "Argentina", "Chile",
+  "Peru", "Colombia", "United Kingdom", "Ireland", "France", "Germany", "Italy", "Spain", "Portugal", "Netherlands",
+  "Belgium", "Switzerland", "Austria", "Sweden", "Norway", "Denmark", "Finland", "Iceland", "Poland", "Czechia",
+  "Hungary", "Greece", "Russia", "Ukraine", "Egypt", "Morocco", "South Africa", "Kenya", "Nigeria", "Australia",
+  "New Zealand", "Fiji", "Hong Kong", "Macao", "Taiwan",
+];
+
 const PREFERENCE_TOGGLES: { key: PreferenceToggleKey; label: string; description: string }[] = [
   {
     key: "culturalContext",
@@ -97,6 +107,7 @@ export function SettingsPage({
   historyCount,
   onClearHistory,
 }: SettingsPageProps) {
+  const { language, t } = useI18n();
   const [locating, setLocating] = useState(false);
   const [locationNote, setLocationNote] = useState<StatusNote | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -126,9 +137,9 @@ export function SettingsPage({
   const handleLocate = async () => {
     if (locating) return;
     setLocating(true);
-    setLocationNote({ tone: "info", text: "正在获取当前位置…" });
+    setLocationNote({ tone: "info", text: t("正在获取当前位置…") });
     try {
-      const { place } = await locateDevice();
+      const { place } = await locateDevice({ language });
       if (!mountedRef.current) return;
       updateSettings({
         detectedLocation: {
@@ -139,10 +150,16 @@ export function SettingsPage({
           detectedAt: Date.now(),
         },
       });
-      setLocationNote({ tone: "success", text: `位置已更新为：${formatLocationLabel(place)}。` });
+      setLocationNote({
+        tone: "success",
+        text: t("位置已更新为：{location}。", { location: formatLocationLabel(place) }),
+      });
     } catch (error) {
       if (!mountedRef.current) return;
-      const text = error instanceof LocationError ? error.message : "获取位置失败，请稍后重试或手动填写位置。";
+      const text =
+        error instanceof LocationError
+          ? t(error.message)
+          : t("获取位置失败，请稍后重试或手动填写位置。");
       setLocationNote({ tone: "error", text });
     } finally {
       if (mountedRef.current) setLocating(false);
@@ -156,7 +173,7 @@ export function SettingsPage({
       await onClearHistory();
       if (!mountedRef.current) return;
       setConfirmClear(false);
-      setHistoryNote({ tone: "success", text: "历史记录已清除。" });
+      setHistoryNote({ tone: "success", text: t("历史记录已清除。") });
     } finally {
       if (mountedRef.current) setConfirmBusy(false);
     }
@@ -165,18 +182,18 @@ export function SettingsPage({
   const handleCheckHealth = async () => {
     if (checkingHealth) return;
     setCheckingHealth(true);
-    setHealthNote({ tone: "info", text: "正在检查服务状态…" });
+    setHealthNote({ tone: "info", text: t("正在检查服务状态…") });
     try {
       const health = await fetchHealth();
       if (!mountedRef.current) return;
       if (health.status === "ok") {
-        setHealthNote({ tone: "success", text: "服务运行正常。" });
+        setHealthNote({ tone: "success", text: t("服务运行正常。") });
       } else {
-        setHealthNote({ tone: "error", text: "服务状态异常，请稍后重试。" });
+        setHealthNote({ tone: "error", text: t("服务状态异常，请稍后重试。") });
       }
     } catch (error) {
       if (!mountedRef.current) return;
-      setHealthNote({ tone: "error", text: describeError(error).message });
+      setHealthNote({ tone: "error", text: describeError(error, "analyze", language).message });
     } finally {
       if (mountedRef.current) setCheckingHealth(false);
     }
@@ -185,53 +202,55 @@ export function SettingsPage({
   const handleSaveApiKey = () => {
     const normalized = normalizeApiKey(apiKeyDraft);
     if (!normalized) {
-      setApiKeyNote({ tone: "error", text: "请先填写 Gemini API 密钥。" });
+      setApiKeyNote({ tone: "error", text: t("请先填写 Gemini API 密钥。") });
       return;
     }
     if (!isValidApiKeyFormat(normalized)) {
-      setApiKeyNote({ tone: "error", text: API_KEY_FORMAT_ERROR });
+      setApiKeyNote({ tone: "error", text: t(API_KEY_FORMAT_ERROR) });
       return;
     }
     updateSettings({ apiKey: normalized });
     setApiKeyDraft(normalized);
-    setApiKeyNote({ tone: "success", text: "密钥已保存到本机浏览器。" });
+    setApiKeyNote({ tone: "success", text: t("密钥已保存到本机浏览器。") });
   };
 
   const handleClearApiKey = () => {
     updateSettings({ apiKey: "" });
     setApiKeyDraft("");
     setShowApiKey(false);
-    setApiKeyNote({ tone: "info", text: "已清除保存的密钥。" });
+    setApiKeyNote({ tone: "info", text: t("已清除保存的密钥。") });
   };
 
   const handleTestApiKey = async () => {
     if (testingKey) return;
     const candidate = normalizeApiKey(apiKeyDraft) || settings.apiKey;
     if (!candidate) {
-      setApiKeyNote({ tone: "error", text: "请先填写或保存 Gemini API 密钥，再测试。" });
+      setApiKeyNote({ tone: "error", text: t("请先填写或保存 Gemini API 密钥，再测试。") });
       return;
     }
     if (!isValidApiKeyFormat(candidate)) {
-      setApiKeyNote({ tone: "error", text: API_KEY_FORMAT_ERROR });
+      setApiKeyNote({ tone: "error", text: t(API_KEY_FORMAT_ERROR) });
       return;
     }
     const testingSavedKey = candidate === settings.apiKey;
     setTestingKey(true);
-    setApiKeyNote({ tone: "info", text: "正在验证密钥…" });
+    setApiKeyNote({ tone: "info", text: t("正在验证密钥…") });
     try {
       const result = await verifyApiKey(candidate);
       if (!mountedRef.current) return;
       if (result.valid) {
         setApiKeyNote({
           tone: "success",
-          text: testingSavedKey ? "密钥有效，可以正常使用。" : "密钥有效。点击「保存」后即可用于分析。",
+          text: testingSavedKey
+            ? t("密钥有效，可以正常使用。")
+            : t("密钥有效。点击「保存」后即可用于分析。"),
         });
       } else {
-        setApiKeyNote({ tone: "error", text: "密钥验证未通过，请检查密钥后重试。" });
+        setApiKeyNote({ tone: "error", text: t("密钥验证未通过，请检查密钥后重试。") });
       }
     } catch (error) {
       if (!mountedRef.current) return;
-      setApiKeyNote({ tone: "error", text: describeError(error).message });
+      setApiKeyNote({ tone: "error", text: describeError(error, "analyze", language).message });
     } finally {
       if (mountedRef.current) setTestingKey(false);
     }
@@ -244,9 +263,11 @@ export function SettingsPage({
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <span className={styles.kicker}>偏好与位置</span>
-        <h1 className={styles.title}>设置</h1>
-        <p className={styles.subtitle}>让解读更贴合你所在的位置、时间和习惯。所有设置只保存在本机浏览器。</p>
+        <span className={styles.kicker}>{t("偏好与位置")}</span>
+        <h1 className={styles.title}>{t("设置")}</h1>
+        <p className={styles.subtitle}>
+          {t("让解读更贴合你所在的位置、时间和习惯。所有设置只保存在本机浏览器。")}
+        </p>
       </header>
 
       <section className={styles.card} aria-labelledby="settings-apikey">
@@ -255,15 +276,15 @@ export function SettingsPage({
             <KeyIcon width={17} height={17} />
           </span>
           <h2 id="settings-apikey" className={styles.cardTitle}>
-            AI 密钥
+            {t("AI 密钥")}
           </h2>
         </div>
         <p className={styles.bodyText}>
-          图片解读与追问都使用你自己的 Gemini API 密钥。本站不提供共享密钥，请先在 Google AI Studio 创建密钥，再粘贴到下方。
+          {t("图片解读与追问都使用你自己的 Gemini API 密钥。本站不提供共享密钥，请先在 Google AI Studio 创建密钥，再粘贴到下方。")}
         </p>
         <div className={styles.keyField}>
           <label className={styles.fieldLabel} htmlFor="settings-apikey-input">
-            Gemini API 密钥
+            {t("Gemini API 密钥")}
           </label>
           <div className={styles.keyRow}>
             <input
@@ -272,7 +293,7 @@ export function SettingsPage({
               type={showApiKey ? "text" : "password"}
               value={apiKeyDraft}
               onChange={(event) => setApiKeyDraft(event.currentTarget.value)}
-              placeholder="粘贴你的 Gemini API 密钥"
+              placeholder={t("粘贴你的 Gemini API 密钥")}
               autoComplete="off"
               autoCapitalize="off"
               autoCorrect="off"
@@ -285,13 +306,13 @@ export function SettingsPage({
               onClick={() => setShowApiKey((visible) => !visible)}
               aria-pressed={showApiKey}
             >
-              {showApiKey ? "隐藏" : "显示"}
+              {showApiKey ? t("隐藏") : t("显示")}
             </button>
           </div>
         </div>
         <div className={styles.keyActions}>
           <button type="button" className={styles.primaryButton} onClick={handleSaveApiKey}>
-            保存
+            {t("保存")}
           </button>
           <button
             type="button"
@@ -299,7 +320,7 @@ export function SettingsPage({
             onClick={() => void handleTestApiKey()}
             disabled={testingKey}
           >
-            {testingKey ? "正在测试…" : "测试密钥"}
+            {testingKey ? t("正在测试…") : t("测试密钥")}
           </button>
           <button
             type="button"
@@ -307,13 +328,15 @@ export function SettingsPage({
             onClick={handleClearApiKey}
             disabled={!settings.apiKey && !apiKeyDraft}
           >
-            清除
+            {t("清除")}
           </button>
         </div>
         <p id="settings-apikey-status" className={styles.keyStatus} role="status">
           {settings.apiKey
-            ? `已保存密钥：••••••••${settings.apiKey.slice(-4)}（仅保存在本机浏览器）`
-            : "尚未保存密钥，暂时无法分析图片。"}
+            ? t("已保存密钥：••••••••{last4}（仅保存在本机浏览器）", {
+                last4: settings.apiKey.slice(-4),
+              })
+            : t("尚未保存密钥，暂时无法分析图片。")}
         </p>
         {apiKeyNote ? (
           <p
@@ -324,40 +347,42 @@ export function SettingsPage({
           </p>
         ) : null}
         <p className={styles.hint}>
-          还没有密钥？
+          {t("还没有密钥？")}{" "}
           <a className={styles.link} href={API_KEY_HELP_URL} target="_blank" rel="noopener noreferrer">
-            前往 Google AI Studio 获取
+            {t("前往 Google AI Studio 获取")}
           </a>
         </p>
         <ul className={styles.keyCaveats}>
-          <li>密钥只保存在这台设备的浏览器（localStorage）中；设备解锁时他人仍可能读取，请勿在共用设备上保存。</li>
-          <li>建议为密钥单独创建 Google Cloud 项目，并设置配额或预算上限。</li>
-          <li>请不要给密钥设置「网站引用来源（HTTP referrer）」或「IP 地址」限制，因为请求由服务端 Worker 转发。</li>
-          <li>密钥仅随当次 AI 请求通过 HTTPS 发送到本站服务端并转发给 Gemini，不会被记录或保存。</li>
+          <li>{t("密钥只保存在这台设备的浏览器（localStorage）中；设备解锁时他人仍可能读取，请勿在共用设备上保存。")}</li>
+          <li>{t("建议为密钥单独创建 Google Cloud 项目，并设置配额或预算上限。")}</li>
+          <li>{t("请不要给密钥设置「网站引用来源（HTTP referrer）」或「IP 地址」限制，因为请求由服务端 Worker 转发。")}</li>
+          <li>{t("密钥仅随当次 AI 请求通过 HTTPS 发送到本站服务端并转发给 Gemini，不会被记录或保存。")}</li>
         </ul>
       </section>
 
       <section className={styles.card} aria-labelledby="settings-language">
         <div className={styles.cardHead}>
           <h2 id="settings-language" className={styles.cardTitle}>
-            目标语言
+            {t("应用与翻译语言")}
           </h2>
         </div>
         <label className={styles.field}>
-          <span className={styles.fieldLabel}>翻译与解释使用的语言</span>
+          <span className={styles.fieldLabel}>{t("界面语言与翻译/解释语言")}</span>
           <select
             className={styles.select}
             value={settings.targetLanguage}
             onChange={(event) => updateSettings({ targetLanguage: event.currentTarget.value })}
           >
-            {languageOptions.map((language) => (
-              <option key={language.code} value={language.code}>
-                {language.label}
+            {languageOptions.map((option) => (
+              <option key={option.code} value={option.code}>
+                {option.label}
               </option>
             ))}
           </select>
         </label>
-        <p className={styles.hint}>识别结果的原文会保留，译文与解读使用所选语言。</p>
+        <p className={styles.hint}>
+          {t("界面文字以及识别结果、追问回答、沟通卡翻译都使用所选语言（默认简体中文）。识别原文仍保留原语言。")}
+        </p>
       </section>
 
       <section className={styles.card} aria-labelledby="settings-fontsize">
@@ -366,15 +391,15 @@ export function SettingsPage({
             <TextSizeIcon width={17} height={17} />
           </span>
           <h2 id="settings-fontsize" className={styles.cardTitle}>
-            字体大小
+            {t("字体大小")}
           </h2>
         </div>
         <p className={styles.bodyText}>
-          调整识别结果与追问回答的文字大小，视力不佳或长辈阅读时可以调大。
+          {t("调整识别结果与追问回答的文字大小，视力不佳或长辈阅读时可以调大。")}
         </p>
         <div className={styles.styleBlock}>
           <span className={styles.fieldLabel} id="response-font-size-label">
-            AI 回复字体大小
+            {t("AI 回复字体大小")}
           </span>
           <div className={styles.segmented} role="radiogroup" aria-labelledby="response-font-size-label">
             {FONT_SIZE_OPTIONS.map((option) => {
@@ -388,17 +413,19 @@ export function SettingsPage({
                   className={cx(styles.segment, selected && styles.segmentActive)}
                   onClick={() => updateSettings({ responseFontSize: option.value })}
                 >
-                  <span className={styles.segmentLabel}>{option.label}</span>
-                  <span className={styles.segmentHint}>{option.hint}</span>
+                  <span className={styles.segmentLabel}>{t(option.label)}</span>
+                  <span className={styles.segmentHint}>{t(option.hint)}</span>
                 </button>
               );
             })}
           </div>
         </div>
-        <p className={styles.fontPreview} data-size={settings.responseFontSize} aria-label="字号预览">
-          示例：这是一段识别结果，方便您看清每一个字。
+        <p className={styles.fontPreview} data-size={settings.responseFontSize} aria-label={t("字号预览")}>
+          {t("示例：这是一段识别结果，方便您看清每一个字。")}
         </p>
-        <p className={styles.hint}>仅改变识别结果与追问回答在屏幕上的显示大小，不会发送给 AI，也不影响识别内容。</p>
+        <p className={styles.hint}>
+          {t("仅改变识别结果与追问回答在屏幕上的显示大小，不会发送给 AI，也不影响识别内容。")}
+        </p>
       </section>
 
       <section className={styles.card} aria-labelledby="settings-location">
@@ -407,15 +434,17 @@ export function SettingsPage({
             <PinIcon width={17} height={17} />
           </span>
           <h2 id="settings-location" className={styles.cardTitle}>
-            位置
+            {t("位置")}
           </h2>
         </div>
 
         <Toggle
-          label="自动定位"
+          label={t("自动定位位置")}
           checked={settings.autoDetect}
           onChange={(value) => updateSettings({ autoDetect: value })}
-          description="使用设备所在的国家 / 城市来判断文化背景与季节。只有你点击“获取当前位置”或已授权定位时才会读取位置。"
+          description={t(
+            "使用设备所在的国家 / 城市来判断文化背景与季节。只有你点击“获取当前位置”或已授权定位时才会读取位置。",
+          )}
         />
 
         <div className={styles.locateRow}>
@@ -425,10 +454,12 @@ export function SettingsPage({
             onClick={() => void handleLocate()}
             disabled={locating}
           >
-            {locating ? "正在定位…" : "获取当前位置"}
+            {locating ? t("正在定位…") : t("获取当前位置")}
           </button>
           {detected ? (
-            <span className={styles.detectedText}>上次定位：{formatLocationLabel(detected)}</span>
+            <span className={styles.detectedText}>
+              {t("上次定位：{location}", { location: formatLocationLabel(detected) })}
+            </span>
           ) : null}
         </div>
         {locationNote ? (
@@ -444,58 +475,60 @@ export function SettingsPage({
 
         <div className={styles.manualGrid}>
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>国家 / 地区</span>
+            <span className={styles.fieldLabel}>{t("国家 / 地区")}</span>
             <input
               className={styles.input}
               list="country-options"
               value={settings.manualLocation.country}
               onChange={(event) => setManualLocation({ country: event.currentTarget.value })}
-              placeholder="例如：日本"
+              placeholder={t("例如：日本")}
               maxLength={80}
               autoComplete="country-name"
             />
           </label>
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>省 / 州 / 地区</span>
+            <span className={styles.fieldLabel}>{t("省 / 州 / 地区")}</span>
             <input
               className={styles.input}
               value={settings.manualLocation.region}
               onChange={(event) => setManualLocation({ region: event.currentTarget.value })}
-              placeholder="例如：东京都"
+              placeholder={t("例如：东京都")}
               maxLength={80}
               autoComplete="address-level1"
             />
           </label>
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>城市（选填）</span>
+            <span className={styles.fieldLabel}>{t("城市（选填）")}</span>
             <input
               className={styles.input}
               value={settings.manualLocation.city}
               onChange={(event) => setManualLocation({ city: event.currentTarget.value })}
-              placeholder="例如：新宿区"
+              placeholder={t("例如：新宿区")}
               maxLength={80}
               autoComplete="address-level2"
             />
           </label>
           <datalist id="country-options">
-            {COUNTRY_OPTIONS.map((name) => (
+            {(language === "en" ? COUNTRY_OPTIONS_EN : COUNTRY_OPTIONS).map((name) => (
               <option key={name} value={name} />
             ))}
           </datalist>
         </div>
 
         <Toggle
-          label="锁定手动位置"
+          label={t("锁定手动位置")}
           checked={settings.manualLocked}
           onChange={(value) => updateSettings({ manualLocked: value })}
-          description="开启后始终优先使用上方手动填写的位置（需至少填写国家 / 地区），忽略自动定位结果。"
+          description={t(
+            "开启后始终优先使用上方手动填写的位置（需至少填写国家 / 地区），忽略自动定位结果。",
+          )}
         />
 
         <div className={styles.resolved}>
-          <span className={styles.resolvedLabel}>当前生效的位置</span>
-          <span className={styles.resolvedValue}>{describeResolvedLocation(resolved)}</span>
+          <span className={styles.resolvedLabel}>{t("当前生效的位置")}</span>
+          <span className={styles.resolvedValue}>{describeResolvedLocation(resolved, language)}</span>
         </div>
-        <p className={styles.hint}>位置只精确到城市级别，不会把精确 GPS 坐标发送给 AI。</p>
+        <p className={styles.hint}>{t("位置只精确到城市级别，不会把精确 GPS 坐标发送给 AI。")}</p>
       </section>
 
       <section className={styles.card} aria-labelledby="settings-context">
@@ -504,13 +537,13 @@ export function SettingsPage({
             <SlidersIcon width={17} height={17} />
           </span>
           <h2 id="settings-context" className={styles.cardTitle}>
-            上下文偏好
+            {t("上下文偏好")}
           </h2>
         </div>
 
         <div className={styles.styleBlock}>
           <span className={styles.fieldLabel} id="explanation-style-label">
-            解释风格
+            {t("解释风格")}
           </span>
           <div className={styles.segmented} role="radiogroup" aria-labelledby="explanation-style-label">
             {STYLE_OPTIONS.map((option) => {
@@ -524,8 +557,8 @@ export function SettingsPage({
                   className={cx(styles.segment, selected && styles.segmentActive)}
                   onClick={() => updatePreferences({ explanationStyle: option.value })}
                 >
-                  <span className={styles.segmentLabel}>{option.label}</span>
-                  <span className={styles.segmentHint}>{option.hint}</span>
+                  <span className={styles.segmentLabel}>{t(option.label)}</span>
+                  <span className={styles.segmentHint}>{t(option.hint)}</span>
                 </button>
               );
             })}
@@ -536,8 +569,8 @@ export function SettingsPage({
           {PREFERENCE_TOGGLES.map((item) => (
             <Toggle
               key={item.key}
-              label={item.label}
-              description={item.description}
+              label={t(item.label)}
+              description={t(item.description)}
               compact
               checked={settings.preferences[item.key]}
               onChange={(value) => togglePreference(item.key, value)}
@@ -545,7 +578,7 @@ export function SettingsPage({
           ))}
         </div>
         <p className={styles.hint}>
-          日期、时间与季节来自设备时钟和当前位置；当地活动只会在能可靠判断时提及。
+          {t("日期、时间与季节来自设备时钟和当前位置；当地活动只会在能可靠判断时提及。")}
         </p>
       </section>
 
@@ -555,18 +588,20 @@ export function SettingsPage({
             <HistoryIcon width={17} height={17} />
           </span>
           <h2 id="settings-history" className={styles.cardTitle}>
-            历史记录
+            {t("历史记录")}
           </h2>
         </div>
         <p className={styles.bodyText}>
           {historyCount > 0
-            ? `当前在本机保存了 ${historyCount} 条识别记录（最多保留 30 条）。`
-            : "还没有保存的识别记录。"}
-          历史记录与图片只保存在这台设备的浏览器中，不会上传到我们的服务器。
+            ? t("当前在本机保存了 {n} 条识别记录（最多保留 30 条）。", { n: historyCount })
+            : t("还没有保存的识别记录。")}{" "}
+          {t("历史记录与图片只保存在这台设备的浏览器中，不会上传到我们的服务器。")}
         </p>
         {confirmClear ? (
-          <div className={styles.confirmBox} role="alertdialog" aria-label="确认清除历史记录">
-            <p className={styles.confirmText}>确定要清除全部 {historyCount} 条历史记录吗？此操作无法撤销。</p>
+          <div className={styles.confirmBox} role="alertdialog" aria-label={t("确认清除历史记录")}>
+            <p className={styles.confirmText}>
+              {t("确定要清除全部 {n} 条历史记录吗？此操作无法撤销。", { n: historyCount })}
+            </p>
             <div className={styles.confirmActions}>
               <button
                 type="button"
@@ -574,7 +609,7 @@ export function SettingsPage({
                 onClick={() => void handleConfirmClear()}
                 disabled={confirmBusy}
               >
-                {confirmBusy ? "正在清除…" : "确认清除"}
+                {confirmBusy ? t("正在清除…") : t("确认清除")}
               </button>
               <button
                 type="button"
@@ -582,7 +617,7 @@ export function SettingsPage({
                 onClick={() => setConfirmClear(false)}
                 disabled={confirmBusy}
               >
-                取消
+                {t("取消")}
               </button>
             </div>
           </div>
@@ -597,7 +632,7 @@ export function SettingsPage({
             disabled={historyCount === 0}
           >
             <TrashIcon width={16} height={16} />
-            <span>清除历史记录</span>
+            <span>{t("清除历史记录")}</span>
           </button>
         )}
         {historyNote ? (
@@ -613,20 +648,20 @@ export function SettingsPage({
             <InfoIcon width={17} height={17} />
           </span>
           <h2 id="settings-about" className={styles.cardTitle}>
-            关于与隐私
+            {t("关于与隐私")}
           </h2>
           <span className={styles.version}>v{config.version}</span>
         </div>
         <ul className={styles.aboutList}>
-          <li>图片会发送给第三方 AI 服务进行分析，我们的服务器不会保存图片。</li>
-          <li>不使用账号体系，不收集个人身份信息。</li>
-          <li>位置只精确到国家 / 城市，不发送精确 GPS 坐标。</li>
-          <li>你填写的 Gemini API 密钥只保存在本机浏览器，随 AI 请求发送给本站服务端并仅转发给 Gemini，不会被记录或保存。</li>
-          <li>历史记录与设置只保存在本机浏览器，清除浏览器数据后会丢失。</li>
+          <li>{t("图片会发送给第三方 AI 服务进行分析，我们的服务器不会保存图片。")}</li>
+          <li>{t("不使用账号体系，不收集个人身份信息。")}</li>
+          <li>{t("位置只精确到国家 / 城市，不发送精确 GPS 坐标。")}</li>
+          <li>{t("你填写的 Gemini API 密钥只保存在本机浏览器，随 AI 请求发送给本站服务端并仅转发给 Gemini，不会被记录或保存。")}</li>
+          <li>{t("历史记录与设置只保存在本机浏览器，清除浏览器数据后会丢失。")}</li>
         </ul>
-        <p className={styles.disclosure}>{config.aiDisclosure}</p>
+        <p className={styles.disclosure}>{t(config.aiDisclosure)}</p>
         <p className={styles.bodyText}>
-          AI 生成的内容可能存在误差。医疗用药、安全标识、法律相关信息请务必以实物说明或专业人士意见为准。
+          {t("AI 生成的内容可能存在误差。医疗用药、安全标识、法律相关信息请务必以实物说明或专业人士意见为准。")}
         </p>
         <div className={styles.healthRow}>
           <button
@@ -635,7 +670,7 @@ export function SettingsPage({
             onClick={() => void handleCheckHealth()}
             disabled={checkingHealth}
           >
-            {checkingHealth ? "正在检查…" : "检查服务状态"}
+            {checkingHealth ? t("正在检查…") : t("检查服务状态")}
           </button>
           {healthNote ? (
             <span
@@ -652,7 +687,7 @@ export function SettingsPage({
         <span>
           {config.appName} · v{config.version}
         </span>
-        <span>看见什么，就理解什么。</span>
+        <span>{t("看见什么，就理解什么。")}</span>
       </footer>
     </div>
   );

@@ -260,7 +260,7 @@ export interface StaffMessageInput {
   context: UserContext;
 }
 
-/** Translates a short Chinese message into the local language for showing to staff. */
+/** Translates a short user message (in the app language) into the local language for showing to staff. */
 export async function translateStaffMessage(
   input: StaffMessageInput,
   options: ApiKeyRequestOptions = {},

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { cx } from "../lib/format";
 import { ScanIcon, SlidersIcon } from "./Icons";
 import styles from "./TabBar.module.css";
@@ -10,8 +11,9 @@ export interface TabBarProps {
 }
 
 export function TabBar({ active, onChange }: TabBarProps) {
+  const { t } = useI18n();
   return (
-    <nav className={styles.bar} aria-label="主导航">
+    <nav className={styles.bar} aria-label={t("主导航")}>
       <div className={styles.inner}>
         <button
           type="button"
@@ -20,7 +22,7 @@ export function TabBar({ active, onChange }: TabBarProps) {
           onClick={() => onChange("translate")}
         >
           <ScanIcon width={22} height={22} />
-          <span>翻译</span>
+          <span>{t("翻译")}</span>
         </button>
         <button
           type="button"
@@ -29,7 +31,7 @@ export function TabBar({ active, onChange }: TabBarProps) {
           onClick={() => onChange("settings")}
         >
           <SlidersIcon width={22} height={22} />
-          <span>设置</span>
+          <span>{t("设置")}</span>
         </button>
       </div>
     </nav>

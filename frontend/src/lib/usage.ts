@@ -1,6 +1,7 @@
 /** Local-only, approximate AI usage counter shown on the landing page. */
 
 import { isValidApiKeyFormat, normalizeApiKey } from "@look-understand/shared";
+import { translate } from "../i18n/translate";
 import { ApiClientError } from "./api";
 
 export const USAGE_STORAGE_KEY = "lu.usage.v1";
@@ -203,12 +204,16 @@ export async function trackAiUsage<T>(
   }
 }
 
-export function quotaNoticeText(kind: QuotaNoticeKind): string {
+export function quotaNoticeText(kind: QuotaNoticeKind, language: string = "zh-CN"): string {
   if (kind === "daily") {
-    return "上次请求提示：今日额度可能已用完；等待太平洋时间午夜重置，或到 Google AI Studio 查看套餐与账单。";
+    return translate(
+      "上次请求提示：今日额度可能已用完；等待太平洋时间午夜重置，或到 Google AI Studio 查看套餐与账单。",
+      undefined,
+      language,
+    );
   }
   if (kind === "rate") {
-    return "上次请求提示：请求频率已达上限，请稍等片刻再试。";
+    return translate("上次请求提示：请求频率已达上限，请稍等片刻再试。", undefined, language);
   }
-  return "上次请求提示：请求过多或额度受限，请稍后再试。";
+  return translate("上次请求提示：请求过多或额度受限，请稍后再试。", undefined, language);
 }

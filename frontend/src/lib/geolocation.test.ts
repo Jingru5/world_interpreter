@@ -76,6 +76,25 @@ describe("reverseGeocode", () => {
     expect(place).toEqual({ country: "日本", countryCode: "JP", region: "东京都", city: "新宿区" });
   });
 
+  it("requests English place names when the UI language is English", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      fakeGeoResponse({
+        countryName: "Japan",
+        countryCode: "JP",
+        principalSubdivision: "Tokyo",
+        city: "Shinjuku",
+        locality: "Shinjuku",
+      }),
+    );
+    await reverseGeocode(
+      { latitude: 35.67619, longitude: 139.65031 },
+      { fetchImpl: fetchMock as unknown as typeof fetch, language: "en" },
+    );
+    const url = String(fetchMock.mock.calls[0]?.[0]);
+    expect(url).toContain("localityLanguage=en");
+    expect(url).not.toContain("localityLanguage=zh");
+  });
+
   it("falls back to locality for the city and to the country code for the country", async () => {
     const fetchMock = vi.fn(async () =>
       fakeGeoResponse({ countryName: "", countryCode: "fr", principalSubdivision: "法兰西岛", locality: "巴黎" }),

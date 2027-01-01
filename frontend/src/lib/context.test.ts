@@ -191,4 +191,24 @@ describe("buildUserContext", () => {
     expect(context.preferences.explanationStyle).toBe("simple");
     expect(context.preferences.culturalContext).toBe(true);
   });
+
+  it("uses the selected language for the season and unknown location placeholder", () => {
+    const settings = settingsWith({
+      targetLanguage: "en",
+      detectedLocation: {
+        country: "Japan",
+        countryCode: "JP",
+        region: "Tokyo",
+        city: "Shinjuku",
+        detectedAt: 1,
+      },
+    });
+    const context = buildUserContext({ settings, now: localDate(2027, 6), timeZone: "Asia/Tokyo" });
+    expect(context.targetLanguage).toBe("en");
+    expect(context.temporal.season).toBe("Summer");
+
+    const unknown = buildUserContext({ settings: settingsWith({ targetLanguage: "en" }), now: localDate(2027, 6) });
+    expect(unknown.location).toEqual({ country: "Unknown", region: "", source: "manual" });
+    expect(unknown.temporal.season).toBeUndefined();
+  });
 });

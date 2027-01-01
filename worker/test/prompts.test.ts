@@ -121,6 +121,28 @@ describe("buildAnalyzePrompt", () => {
     const prompt = buildAnalyzePrompt(makeContext({ targetLanguage: "zh-CN" }));
     expect(prompt).toContain("Simplified Chinese (简体中文)");
     expect(prompt).toContain('language: "zh-CN"');
+    expect(prompt).toContain("（识别不确定）");
+
+    const english = buildAnalyzePrompt(makeContext({ targetLanguage: "en" }));
+    expect(english).toContain("Target language: English (en)");
+    expect(english).toContain('language: "en"');
+    expect(english).toContain("(uncertain identification)");
+    expect(english).toContain("written in English");
+    expect(english).toContain('"English", "Japanese"');
+    expect(english).toContain("for English, within about 120 characters");
+    expect(english).toContain("written in English");
+    expect(english).not.toContain("Target language: Simplified Chinese");
+    const englishContext = buildContextBlock(makeContext({ targetLanguage: "en" }));
+    expect(englishContext).toContain("English (en)");
+  });
+
+  it("treats an English unknown-location placeholder as unknown", () => {
+    const context = makeContext({
+      targetLanguage: "en",
+      location: { country: "Unknown", region: "", source: "manual" },
+    });
+    expect(buildContextBlock(context)).toContain("Unknown (not provided)");
+    expect(buildContextInstructions(context)).toContain("Location is unknown");
   });
 
   it("requests conclusion-first fields, a local-language staff card, and multi-photo handling", () => {
@@ -175,6 +197,17 @@ describe("buildStaffMessagePrompt", () => {
     });
     expect(prompt).not.toContain("preferred local language from the analysis staff card");
     expect(prompt).toContain("这个多少钱？");
+  });
+
+  it("asks for the local language name in the target language for English users", () => {
+    const prompt = buildStaffMessagePrompt({
+      context: makeContext({ targetLanguage: "en" }),
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      message: "Does this contain peanuts?",
+    });
+    expect(prompt).toContain("Target language: English (en)");
+    expect(prompt).toContain("local language name written in English");
+    expect(prompt).toContain("<message_to_translate>\nDoes this contain peanuts?\n</message_to_translate>");
   });
 });
 

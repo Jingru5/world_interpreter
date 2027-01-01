@@ -42,4 +42,16 @@ describe("validateImageFile", () => {
       expect(result.message).toContain("20 MB");
     }
   });
+
+  it("returns English messages when requested", () => {
+    const wrongType = validateImageFile(file("application/pdf", 1000, "doc.pdf"), 20 * MB, "en");
+    expect(wrongType).toEqual({ ok: false, message: "Please choose a JPG, PNG, or WebP image." });
+    const empty = validateImageFile(file("image/jpeg", 0), 20 * MB, "en");
+    expect(empty).toEqual({ ok: false, message: "The image file is empty. Please choose another one." });
+    const tooBig = validateImageFile(file("image/jpeg", 20 * MB + 1), 20 * MB, "en");
+    expect(tooBig).toEqual({
+      ok: false,
+      message: "This image is too large (over 20 MB). Please choose a smaller image.",
+    });
+  });
 });

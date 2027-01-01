@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { clearHistory, listHistory, saveHistoryEntry } from "./lib/history";
 import { compressImage, createThumbnail } from "./lib/image/compress";
-import { createDefaultSettings, saveSettings } from "./lib/settings";
+import { SETTINGS_STORAGE_KEY, createDefaultSettings, saveSettings } from "./lib/settings";
 import { makeAnalysisResult, makeEntry } from "./test/fixtures";
 
 vi.mock("./lib/image/compress", async (importOriginal) => {
@@ -141,6 +141,56 @@ describe("App shell", () => {
     const headers = (analyzeCall?.[1]?.headers ?? {}) as Record<string, string>;
     expect(headers["x-gemini-api-key"]).toBe(TEST_KEY);
     expect(String(analyzeCall?.[1]?.body)).not.toContain(TEST_KEY);
+  });
+
+  it("unifies the app UI and AI target language behind one persisted selector", async () => {
+    const user = userEvent.setup();
+    const result = makeAnalysisResult({ title: "Tonkotsu ramen", language: "en" });
+    const fetchSpy = mockApi({ analyze: result });
+    saveSettings({ ...createDefaultSettings(), apiKey: TEST_KEY });
+    render(<App />);
+
+    const select = await screen.findByLabelText("应用与翻译语言") as HTMLSelectElement;
+    await user.selectOptions(select, "en");
+
+    expect(screen.getByText("See it. Understand it.")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Translate" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.title).toBe("Look & Understand · See it. Understand it.");
+    const stored = JSON.parse(window.localStorage.getItem(SETTINGS_STORAGE_KEY) ?? "{}") as {
+      targetLanguage?: string;
+    };
+    expect(stored.targetLanguage).toBe("en");
+
+    const input = screen.getByLabelText("Choose a photo to analyze") as HTMLInputElement;
+    await user.upload(input, imageFile());
+    const preview = await screen.findByRole("dialog", { name: "Confirm photo" });
+    expect(within(preview).getByText("menu.jpg · Standard mode")).toBeInTheDocument();
+    await user.click(within(preview).getByRole("button", { name: "Start analysis" }));
+
+    const resultDialog = await screen.findByRole("dialog", { name: "Result" });
+    expect(within(resultDialog).getByRole("heading", { level: 1, name: "Tonkotsu ramen" })).toBeInTheDocument();
+    expect(within(resultDialog).getByText("AI confidence: about 92%")).toBeInTheDocument();
+    expect(within(resultDialog).getByRole("button", { name: "Show staff/doctor (日语)" })).toBeInTheDocument();
+
+    const analyzeCall = fetchSpy.mock.calls.find(([url]) => String(url).endsWith("/api/analyze"));
+    expect(analyzeCall).toBeDefined();
+    const body = JSON.parse(String(analyzeCall?.[1]?.body)) as { context: { targetLanguage: string } };
+    expect(body.context.targetLanguage).toBe("en");
+
+    await user.click(within(resultDialog).getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "App & translation language" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "AI key" })).toBeInTheDocument();
+    const settingsSelect = screen.getByLabelText("App language and translation/explanation language") as HTMLSelectElement;
+    expect(settingsSelect.value).toBe("en");
+
+    await user.selectOptions(settingsSelect, "zh-CN");
+    expect(screen.getByRole("heading", { level: 1, name: "设置" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "AI 密钥" })).toBeInTheDocument();
   });
 });
 

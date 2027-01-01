@@ -5,6 +5,7 @@ export const APP_VERSION = "1.0.0";
 
 export const TARGET_LANGUAGES: LanguageOption[] = [
   { code: "zh-CN", label: "简体中文" },
+  { code: "en", label: "English" },
 ];
 
 export const DEFAULT_TARGET_LANGUAGE = "zh-CN";

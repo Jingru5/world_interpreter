@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n";
 import type { UserFacingError } from "../lib/errors";
 import { cx } from "../lib/format";
 import { WarningIcon } from "./Icons";
@@ -37,6 +38,7 @@ export function AnalyzingView({
   onCancel,
   onOpenSettings,
 }: AnalyzingViewProps) {
+  const { t } = useI18n();
   const [messageIndex, setMessageIndex] = useState(0);
   const isKeyError = error?.code === "API_KEY_REQUIRED" || error?.code === "API_KEY_INVALID";
   const showOpenSettings = Boolean(isKeyError && onOpenSettings);
@@ -55,21 +57,21 @@ export function AnalyzingView({
   const message = PROGRESS_MESSAGES[messageIndex] ?? PROGRESS_MESSAGES[0]!;
 
   return (
-    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={phase === "error" ? "分析失败" : "正在分析"}>
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={phase === "error" ? t("分析失败") : t("正在分析")}>
       <div className={styles.topBar}>
         <span className={styles.brand}>LOOK &amp; UNDERSTAND</span>
         {phase === "error" || !onCancel ? (
           <span className={styles.cancelPlaceholder} />
         ) : (
           <button type="button" className={styles.cancel} onClick={onCancel}>
-            取消
+            {t("取消")}
           </button>
         )}
       </div>
 
       <div className={styles.stage}>
         <div className={cx(styles.frame, phase === "error" && styles.frameMuted)}>
-          <img src={imageSrc} alt="正在分析的图片" className={styles.image} />
+          <img src={imageSrc} alt={t("正在分析的图片")} className={styles.image} />
           {phase !== "error" ? (
             <>
               <span className={styles.scanLine} aria-hidden="true" />
@@ -89,17 +91,17 @@ export function AnalyzingView({
           </div>
           <h2 className={styles.errorTitle}>
             {error.code === "IMAGE_UNCLEAR" || error.code === "AI_BLOCKED"
-              ? "这张图片无法可靠解读"
+              ? t("这张图片无法可靠解读")
               : isKeyError
-                ? "需要设置 AI 密钥"
-                : "分析没有完成"}
+                ? t("需要设置 AI 密钥")
+                : t("分析没有完成")}
           </h2>
           <p className={styles.errorMessage}>{error.message}</p>
           {error.hint ? <p className={styles.errorHint}>{error.hint}</p> : null}
           <div className={styles.errorActions}>
             {showOpenSettings && onOpenSettings ? (
               <button type="button" className={styles.primaryButton} onClick={onOpenSettings}>
-                前往设置
+                {t("前往设置")}
               </button>
             ) : null}
             {error.retryable && onRetry ? (
@@ -108,7 +110,7 @@ export function AnalyzingView({
                 className={showOpenSettings ? styles.secondaryButton : styles.primaryButton}
                 onClick={onRetry}
               >
-                重试
+                {t("重试")}
               </button>
             ) : null}
             <button
@@ -116,7 +118,7 @@ export function AnalyzingView({
               className={error.retryable || showOpenSettings ? styles.secondaryButton : styles.primaryButton}
               onClick={onChooseAnother}
             >
-              换一张
+              {t("换一张")}
             </button>
           </div>
         </div>
@@ -125,19 +127,19 @@ export function AnalyzingView({
           <p className={styles.statusText}>
             {phase === "preparing"
               ? imageCount && imageCount > 1
-                ? `正在处理 ${imageCount} 张图片…`
-                : "正在处理图片…"
-              : message}
+                ? t("正在处理 {n} 张图片…", { n: imageCount })
+                : t("正在处理图片…")
+              : t(message)}
           </p>
           {imageCount && imageCount > 1 ? (
-            <p className={styles.imageCount}>共 {imageCount} 张照片 · 已按顺序一起分析</p>
+            <p className={styles.imageCount}>{t("共 {n} 张照片 · 已按顺序一起分析", { n: imageCount })}</p>
           ) : null}
           <div className={styles.dots} aria-hidden="true">
             <span />
             <span />
             <span />
           </div>
-          <p className={styles.statusHint}>通常需要 10–30 秒，复杂图片可能更久，请保持页面开启</p>
+          <p className={styles.statusHint}>{t("通常需要 10–30 秒，复杂图片可能更久，请保持页面开启")}</p>
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 import type { AnalysisResult } from "@look-understand/shared";
 import { useMemo } from "react";
 import { useSpeech } from "../hooks/useSpeech";
+import { useI18n } from "../i18n";
 import { buildSpeechText } from "../lib/tts";
 import { PauseIcon, PlayIcon, StopIcon } from "./Icons";
 import styles from "./ListenButton.module.css";
@@ -9,14 +10,24 @@ export interface ListenButtonProps {
   result: AnalysisResult;
 }
 
-/** Browser TTS pill: play → pause → resume, with a separate stop button and a no-Chinese-voice notice. */
+/** Browser TTS pill: play → pause → resume, with a separate stop button and a no-voice notice. */
 export function ListenButton({ result }: ListenButtonProps) {
-  const script = useMemo(() => buildSpeechText(result), [result]);
-  const { supported, status, notice, toggle, stop } = useSpeech(script);
+  const { language, t } = useI18n();
+  const script = useMemo(() => buildSpeechText(result, language), [result, language]);
+  const speechLang = language === "en" ? "en-US" : "zh-CN";
+  const voiceLabel = language === "en" ? "English" : "中文";
+  const noVoiceNotice = (label: string) =>
+    t("未检测到{voiceLabel}语音，朗读可能没有声音或使用系统默认语音。", { voiceLabel: label });
+  const { supported, status, notice, toggle, stop } = useSpeech(script, speechLang, voiceLabel, noVoiceNotice);
 
   if (!supported) return null;
 
-  const label = status === "speaking" ? "暂停朗读" : status === "paused" ? "继续朗读" : "朗读结果";
+  const label =
+    status === "speaking"
+      ? t("暂停朗读")
+      : status === "paused"
+        ? t("继续朗读")
+        : t("朗读结果");
 
   return (
     <div className={styles.wrap}>
@@ -38,7 +49,7 @@ export function ListenButton({ result }: ListenButtonProps) {
           ) : null}
         </button>
         {status !== "idle" ? (
-          <button type="button" className={styles.stop} onClick={stop} aria-label="停止朗读">
+          <button type="button" className={styles.stop} onClick={stop} aria-label={t("停止朗读")}>
             <StopIcon width={15} height={15} />
           </button>
         ) : null}

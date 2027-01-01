@@ -122,4 +122,91 @@ describe("describeError", () => {
     const string = describeError("boom");
     expect(string.code).toBe("UNKNOWN");
   });
+
+  it("localizes messages and hints to English for API errors", () => {
+    const rate = describeError(
+      new ApiClientError("RATE_LIMITED", "操作太频繁了，请稍等片刻再试。", { retryAfterSeconds: 45 }),
+      "analyze",
+      "en",
+    );
+    expect(rate.message).toBe("Too many requests. Please wait a moment and try again.");
+    expect(rate.hint).toBe("Try again in about 45 s.");
+
+    const quota = describeError(
+      new ApiClientError("QUOTA_EXCEEDED", "你的 Gemini 密钥请求过多或额度已用完，请稍后再试。", {
+        retryAfterSeconds: 3600,
+      }),
+      "analyze",
+      "en",
+    );
+    expect(quota.hint).toBe("Try again in about 1 h.");
+
+    const keyRequired = describeError(new ApiClientError("API_KEY_REQUIRED", ""), "analyze", "en");
+    expect(keyRequired.message).toBe("No Gemini API key is set. Add one in Settings → AI Key.");
+    expect(keyRequired.hint).toBe("Go to Settings → AI Key to check your key, then try again.");
+
+    const invalid = describeError(new ApiClientError("API_KEY_INVALID", ""), "analyze", "en");
+    expect(invalid.message).toBe("The API key is invalid or cannot use Gemini. Please check the key and try again.");
+
+    const unclear = describeError(new ApiClientError("IMAGE_UNCLEAR", "这张图片不够清晰。"), "analyze", "en");
+    expect(unclear.message).toBe(
+      "This image is not clear enough to identify reliably. Hold steady, move closer, and try again in good light.",
+    );
+    expect(unclear.hint).toBe("You can also tap “Try another photo” to retake it.");
+
+    const network = describeError(new ApiClientError("NETWORK_ERROR", "网络连接失败，请检查网络后重试。"), "analyze", "en");
+    expect(network.message).toBe("Network connection failed. Check your connection and try again.");
+    expect(network.retryable).toBe(true);
+
+    expect(describeError(new Error("boom"), "analyze", "en")).toEqual({
+      code: "UNKNOWN",
+      message: "Something went wrong. Please try again later.",
+      retryable: true,
+    });
+  });
+
+  it("localizes timeout and busy hints in English", () => {
+    const timeout = (kind: "analyze" | "followup" | "staff") =>
+      describeError(new ApiClientError("AI_TIMEOUT", "AI 响应超时了，请稍后重试。"), kind, "en");
+    expect(timeout("analyze").hint).toBe(
+      "Complex images take longer. Tap Retry again, or try a clearer, closer photo.",
+    );
+    expect(timeout("followup").hint).toBe(
+      "Follow-ups sometimes take longer. Tap Retry again, or ask a shorter question.",
+    );
+    expect(timeout("staff").hint).toBe("Generating the staff card timed out. Tap Retry to try again.");
+
+    const timeoutNetwork = describeError(new ApiClientError("TIMEOUT", "请求超时了，请检查网络后重试。"), "followup", "en");
+    expect(timeoutNetwork.message).toBe("The request timed out. Check your network and try again.");
+    expect(timeoutNetwork.hint).toBe(
+      "Follow-ups can take a little while. Check your network and try again.",
+    );
+
+    const busy = describeError(
+      new ApiClientError("AI_UNAVAILABLE", "AI 服务当前繁忙，请稍后重试。"),
+      "analyze",
+      "en",
+    );
+    expect(busy.message).toBe("AI service is busy right now. Please try again shortly.");
+  });
+
+  it("maps Chinese quota server messages to the right English quota notice", () => {
+    const daily = describeError(
+      new ApiClientError(
+        "QUOTA_EXCEEDED",
+        "你的 Gemini 密钥今日额度已用完，请等待配额重置，或在 Google AI Studio 检查套餐与账单设置。",
+      ),
+      "analyze",
+      "en",
+    );
+    expect(daily.message).toBe(
+      "Today's quota is used up. Wait for it to reset, or check your plan and billing in Google AI Studio.",
+    );
+
+    const perMinute = describeError(new ApiClientError("QUOTA_EXCEEDED", "Gemini 密钥每分钟请求次数已达上限"), "analyze", "en");
+    expect(perMinute.message).toBe("Your Gemini key has hit its request rate limit. Please try again later.");
+
+    const generic = describeError(new ApiClientError("QUOTA_EXCEEDED", "请求过多"), "analyze", "en");
+    expect(generic.message).toBe("Your Gemini key has exceeded its quota. Please try again later.");
+  });
 });

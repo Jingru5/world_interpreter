@@ -2,6 +2,7 @@ import { DEFAULT_PUBLIC_CONFIG, type FollowupResult, type PublicConfig, type Use
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../i18n";
 import { ApiClientError, askFollowup } from "../lib/api";
 import type { HistoryEntry } from "../lib/history";
 import type { ResponseFontSize } from "../lib/settings";
@@ -37,6 +38,7 @@ function renderResult(
     apiKey?: string;
     fontSize?: ResponseFontSize;
     onOpenSettings?: () => void;
+    language?: string;
   } = {},
 ) {
   const onClose = options.onClose ?? vi.fn();
@@ -46,7 +48,7 @@ function renderResult(
   const apiKey = options.apiKey ?? TEST_KEY;
   const fontSize = options.fontSize ?? "normal";
   const onOpenSettings = options.onOpenSettings ?? vi.fn();
-  const view = render(
+  const view = (
     <ResultView
       entry={entry}
       config={config}
@@ -55,14 +57,51 @@ function renderResult(
       getContext={getContext}
       onClose={onClose}
       onOpenSettings={onOpenSettings}
-    />,
+    />
   );
-  return { onClose, getContext, entry, config, apiKey, fontSize, onOpenSettings, view };
+  const rendered = render(options.language ? <I18nProvider language={options.language}>{view}</I18nProvider> : view);
+  return { onClose, getContext, entry, config, apiKey, fontSize, onOpenSettings, view: rendered };
 }
 
 describe("ResultView dynamic rendering", () => {
   beforeEach(() => {
     askFollowupMock.mockReset();
+  });
+
+  it("renders the result chrome in English when the UI language is English", () => {
+    renderResult({
+      language: "en",
+      entry: makeEntry({
+        result: makeAnalysisResult({
+          title: "Tonkotsu ramen",
+          language: "en",
+          staffCard: {
+            languageCode: "ja-JP",
+            languageName: "Japanese",
+            greeting: "すみません、翻訳アプリを使っています。",
+            greetingTranslation: "Excuse me, I'm using a translation app.",
+            phrases: [{ label: "Ask about pork", text: "豚肉は入っていますか？", translation: "Does it contain pork?" }],
+          },
+        }),
+      }),
+    });
+
+    const dialog = screen.getByRole("dialog", { name: "Result" });
+    expect(within(dialog).getByRole("heading", { level: 1, name: "Tonkotsu ramen" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Restaurant & food")).toBeInTheDocument();
+    expect(within(dialog).getByText("High confidence")).toBeInTheDocument();
+    expect(within(dialog).getByText("AI confidence: about 92%")).toBeInTheDocument();
+    expect(within(dialog).getByText("Bottom line")).toBeInTheDocument();
+    expect(within(dialog).getByRole("list", { name: "Key points" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Show staff/doctor (Japanese)" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { level: 2, name: "Cautions" })).toBeInTheDocument();
+    expect(within(dialog).getByText("View original photo")).toBeInTheDocument();
+    expect(within(dialog).getByRole("region", { name: "Original & translation" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { level: 2, name: "Details" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { level: 2, name: "Want to know more?" })).toBeInTheDocument();
+    expect(within(dialog).getByPlaceholderText("Ask a question about this image…")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/Images are sent to a third-party AI service/)).toBeInTheDocument();
   });
 
   it("renders every part of the structured analysis", () => {

@@ -23,6 +23,12 @@ describe("scene labels", () => {
     expect(sceneLabel("restaurant")).toBe("餐厅美食");
     expect(sceneLabel("museum")).toBe("博物馆展品");
   });
+
+  it("returns English labels when requested", () => {
+    expect(sceneLabel("medicine", "en")).toBe("Medicine");
+    expect(sceneLabel("restaurant", "en")).toBe("Restaurant & food");
+    expect(sceneLabel("museum", "en")).toBe("Museum exhibits");
+  });
 });
 
 describe("formatRelativeTime", () => {
@@ -44,6 +50,13 @@ describe("formatRelativeTime", () => {
     const old = new Date(2026, 11, 25, 8, 0, 0).getTime();
     expect(formatRelativeTime(old, now)).toBe("2026/12/25");
   });
+
+  it("formats recent timestamps in English when requested", () => {
+    expect(formatRelativeTime(now - 10_000, now, "en")).toBe("Just now");
+    expect(formatRelativeTime(now - 5 * minute, now, "en")).toBe("5 min ago");
+    expect(formatRelativeTime(now - 3 * 60 * minute, now, "en")).toBe("3 h ago");
+    expect(formatRelativeTime(now - 2 * 24 * 60 * minute, now, "en")).toBe("2 d ago");
+  });
 });
 
 describe("formatWait", () => {
@@ -55,6 +68,13 @@ describe("formatWait", () => {
     expect(formatWait(5400)).toBe("2 小时");
     expect(formatWait(86_400)).toBe("1 天");
     expect(formatWait(200_000)).toBe("2 天");
+  });
+
+  it("formats waits in English when requested", () => {
+    expect(formatWait(30, "en")).toBe("30 s");
+    expect(formatWait(90, "en")).toBe("2 min");
+    expect(formatWait(3600, "en")).toBe("1 h");
+    expect(formatWait(86_400, "en")).toBe("1 d");
   });
 });
 

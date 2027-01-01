@@ -7,7 +7,7 @@ export interface StaffMessagePromptInput {
   message: string;
 }
 
-/** Builds the text-only prompt that translates a short Chinese message into the local language. */
+/** Builds the text-only prompt that translates a short user message (in the app language) into the local language. */
 export function buildStaffMessagePrompt(input: StaffMessagePromptInput): string {
   const { context, previousResult, message } = input;
   const preferred = previousResult.staffCard;

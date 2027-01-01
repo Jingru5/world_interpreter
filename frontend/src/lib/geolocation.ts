@@ -62,6 +62,8 @@ export function requestGeolocation(
 export interface ReverseGeocodeOptions {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  /** Preferred place-name language (defaults to Chinese). */
+  language?: string;
 }
 
 interface BigDataCloudResponse {
@@ -78,7 +80,8 @@ export async function reverseGeocode(
 ): Promise<ReverseGeocodeResult> {
   const fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const { latitude, longitude } = roundCoordinates(coords);
-  const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=zh`;
+  const localityLanguage = options.language?.toLowerCase().startsWith("en") ? "en" : "zh";
+  const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=${localityLanguage}`;
   let data: BigDataCloudResponse;
   try {
     const response = await fetchImpl(url, { signal: options.signal });

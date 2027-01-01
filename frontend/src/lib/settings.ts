@@ -8,6 +8,7 @@ import {
   type UserContextLocation,
   type UserContextPreferences,
 } from "@look-understand/shared";
+import { translate } from "../i18n/translate";
 
 export const SETTINGS_STORAGE_KEY = "lu.settings.v1";
 
@@ -240,7 +241,10 @@ const ORIGIN_SUFFIX: Record<Exclude<LocationOrigin, "unknown">, string> = {
 };
 
 /** Human-readable description of the location that currently applies to AI requests. */
-export function describeResolvedLocation(resolved: ResolvedLocation): string {
-  if (resolved.origin === "unknown") return "未设置（暂不结合位置信息）";
-  return `${formatLocationLabel(resolved.location)}（${ORIGIN_SUFFIX[resolved.origin]}）`;
+export function describeResolvedLocation(resolved: ResolvedLocation, language: string = "zh-CN"): string {
+  if (resolved.origin === "unknown") {
+    return translate("未设置（暂不结合位置信息）", undefined, language);
+  }
+  const origin = translate(ORIGIN_SUFFIX[resolved.origin], undefined, language);
+  return translate("{location}（{origin}）", { location: formatLocationLabel(resolved.location), origin }, language);
 }

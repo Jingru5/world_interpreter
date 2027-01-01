@@ -1,6 +1,7 @@
 import type { AnalysisResult, UserContext } from "@look-understand/shared";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useSpeech } from "../hooks/useSpeech";
+import { useI18n } from "../i18n";
 import { translateStaffMessage } from "../lib/api";
 import { describeError, type UserFacingError } from "../lib/errors";
 import { createId, cx } from "../lib/format";
@@ -27,10 +28,12 @@ interface CardOption {
 
 /**
  * Full-screen, large-type local-language communication card. Shows scene-specific phrases
- * generated with the analysis, speaks them with a matching local voice, and can translate
- * a short custom Chinese sentence into the local language for showing to staff.
+ * generated with the analysis (with full target-language translations), speaks them with a
+ * matching local voice, and can translate a short custom message (in the app language) into
+ * the local language for showing to staff.
  */
 export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClose }: StaffCardProps) {
+  const { language, t } = useI18n();
   const card = result.staffCard;
   const [customOptions, setCustomOptions] = useState<CardOption[]>([]);
   const [selectedKey, setSelectedKey] = useState("greeting");
@@ -44,9 +47,9 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
     return [
       {
         key: "greeting",
-        label: "先说明来意",
+        label: t("先说明来意"),
         text: card.greeting,
-        translation: card.greetingTranslation || "先向对方说明来意，请对方帮忙。",
+        translation: card.greetingTranslation || t("先向对方说明来意，请对方帮忙。"),
         languageCode: card.languageCode,
         languageName: card.languageName,
       },
@@ -59,15 +62,18 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
         languageName: card.languageName,
       })),
     ];
-  }, [card]);
+  }, [card, t]);
 
   const options = useMemo(() => [...baseOptions, ...customOptions], [baseOptions, customOptions]);
   const selected = options.find((option) => option.key === selectedKey) ?? options[0];
+  const noVoiceNotice = (label: string) =>
+    t("未检测到{voiceLabel}语音，朗读可能没有声音或使用系统默认语音。", { voiceLabel: label });
 
   const { supported, status, notice, toggle, stop } = useSpeech(
     selected?.text ?? "",
     selected?.languageCode ?? "zh-CN",
-    selected?.languageName ?? "中文",
+    selected?.languageName ?? t("中文"),
+    noVoiceNotice,
   );
 
   useEffect(() => {
@@ -85,7 +91,11 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
     const message = raw.trim();
     if (!message || sending) return;
     if (message.length > maxQuestionLength) {
-      setError({ code: "INVALID_REQUEST", message: `问题不能超过 ${maxQuestionLength} 个字。`, retryable: false });
+      setError({
+        code: "INVALID_REQUEST",
+        message: t("问题不能超过 {max} 个字。", { max: maxQuestionLength }),
+        retryable: false,
+      });
       return;
     }
     setSending(true);
@@ -105,7 +115,7 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
         ...previous,
         {
           key,
-          label: `我的问题：${shortLabel}`,
+          label: t("我的问题：{label}", { label: shortLabel }),
           text: translation.localText,
           translation: message,
           languageCode: translation.languageCode,
@@ -115,7 +125,7 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
       setSelectedKey(key);
       setInput("");
     } catch (caught) {
-      setError(describeError(caught, "staff"));
+      setError(describeError(caught, "staff", language));
     } finally {
       setSending(false);
     }
@@ -130,29 +140,32 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
 
   const speechLabel =
     status === "speaking"
-      ? "暂停朗读"
+      ? t("暂停朗读")
       : status === "paused"
-        ? "继续朗读"
-        : `朗读（${selected.languageName}）`;
+        ? t("继续朗读")
+        : t("朗读（{language}）", { language: selected.languageName });
+  const sourceLanguageLabel = language === "en" ? "English" : "中文";
 
   return (
-    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="给店员看">
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={t("给店员看")}>
       <header className={styles.topBar}>
         <button type="button" className={styles.closeButton} onClick={onClose}>
           <BackIcon width={20} height={20} />
-          <span>关闭沟通卡</span>
+          <span>{t("关闭沟通卡")}</span>
         </button>
-        <span className={styles.topTitle}>给店员看</span>
+        <span className={styles.topTitle}>{t("给店员看")}</span>
         <span className={styles.languageBadge}>{selected.languageName}</span>
       </header>
 
       <div className={styles.scroll}>
         <div className={styles.content}>
           <p className={styles.intro}>
-            选一句话，把屏幕递给店员看；也可以点「朗读」播放{selected.languageName}。
+            {t("选一句话，把屏幕递给店员看；也可以点「朗读」播放{language}。", {
+              language: selected.languageName,
+            })}
           </p>
 
-          <div className={styles.selector} role="group" aria-label="选择要展示的句子">
+          <div className={styles.selector} role="group" aria-label={t("选择要展示的句子")}>
             {options.map((option) => {
               const active = option.key === selected.key;
               return (
@@ -175,8 +188,8 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
           <div className={styles.card} lang={selected.languageCode}>
             <p className={styles.cardLabel}>{selected.label}</p>
             <p className={styles.cardText}>{selected.text}</p>
-            <div className={styles.cardTranslation} lang="zh-CN">
-              <span className={styles.cardTranslationLabel}>中文意思</span>
+            <div className={styles.cardTranslation} lang={language}>
+              <span className={styles.cardTranslationLabel}>{t("中文意思")}</span>
               <p>{selected.translation}</p>
             </div>
           </div>
@@ -197,7 +210,7 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
                 <span>{speechLabel}</span>
               </button>
               {status !== "idle" ? (
-                <button type="button" className={styles.stopButton} onClick={stop} aria-label="停止朗读">
+                <button type="button" className={styles.stopButton} onClick={stop} aria-label={t("停止朗读")}>
                   <StopIcon width={16} height={16} />
                 </button>
               ) : null}
@@ -210,9 +223,12 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
             </p>
           ) : null}
 
-          <form className={styles.composer} onSubmit={handleSubmit} aria-label="自定义沟通卡">
+          <form className={styles.composer} onSubmit={handleSubmit} aria-label={t("自定义沟通卡")}>
             <label htmlFor="staff-message-input" className={styles.composerLabel}>
-              想对店员说什么？输入中文，生成{selected.languageName}沟通卡
+              {t("想对店员说什么？输入{sourceLang}，生成{language}沟通卡", {
+                sourceLang: sourceLanguageLabel,
+                language: selected.languageName,
+              })}
             </label>
             <div className={styles.composerRow}>
               <input
@@ -224,8 +240,8 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
                   setInput(event.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="例如：我对花生过敏，请确认这道菜不含花生"
-                aria-label="输入想对店员说的话"
+                placeholder={t("例如：我对花生过敏，请确认这道菜不含花生")}
+                aria-label={t("输入想对店员说的话")}
                 maxLength={maxQuestionLength}
                 autoComplete="off"
                 enterKeyHint="send"
@@ -234,13 +250,15 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
                 type="submit"
                 className={styles.sendButton}
                 disabled={!input.trim() || sending}
-                aria-label={sending ? "正在生成沟通卡" : "生成沟通卡"}
+                aria-label={sending ? t("正在生成沟通卡") : t("生成沟通卡")}
               >
                 <SendIcon width={18} height={18} />
               </button>
             </div>
             <p className={styles.composerHint}>
-              {sending ? "正在翻译成当地语言…" : "会使用 1 次 AI 额度；生成的句子只在本机显示，不会保存到历史。"}
+              {sending
+                ? t("正在翻译成当地语言…")
+                : t("会使用 1 次 AI 额度；生成的句子只在本机显示，不会保存到历史。")}
             </p>
           </form>
 
@@ -257,7 +275,7 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
                     onClick={() => void submitMessage(lastMessage)}
                     disabled={sending}
                   >
-                    重试
+                    {t("重试")}
                   </button>
                 ) : null}
               </div>
