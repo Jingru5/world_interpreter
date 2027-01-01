@@ -84,7 +84,7 @@ npm run dev
 | `CLIENT_RATE_LIMIT_PER_MINUTE` | `8` | 每个客户端（按 CF 连接 IP 哈希）每分钟请求上限，`/api/analyze`、`/api/followup`、`/api/verify-key` 共用；缺少或格式错误的密钥不计入 |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:4173` | 允许跨域调用的前端源（逗号分隔，`*` 表示全部）；CORS 允许 `content-type` 与 `x-gemini-api-key` 请求头 |
 | `MAX_IMAGE_BYTES`（可选） | `3000000` | 单张图片解码后字节上限（50,000 – 10,000,000） |
-| `REQUEST_TIMEOUT_MS`（可选） | `45000` | 单次 Gemini 请求超时（3,000 – 110,000） |
+| `REQUEST_TIMEOUT_MS`（可选） | `75000` | 单次 Gemini 请求超时（3,000 – 110,000）；复杂图片可能思考 45 秒以上，过短会误报超时。需小于前端请求超时（110,000） |
 | `GEMINI_API_BASE_URL`（可选） | `https://generativelanguage.googleapis.com` | 仅用于代理或本地 mock 调试 |
 
 **密钥（BYOK）**：Worker 不再读取 `GEMINI_API_KEY`，也没有 `DAILY_REQUEST_LIMIT` / `GLOBAL_RATE_LIMIT_PER_MINUTE` / `USAGE_KV` 等配置。所有 `/api/analyze`、`/api/followup`、`/api/verify-key` 请求必须在 `x-gemini-api-key` 请求头携带用户自己的 Gemini API Key（20–200 位字母、数字、点（.）、下划线或连字符，兼容旧版 `AIza…` 与 Google AI Studio 新版 `AQ.…` 密钥）。Worker 会校验格式、按请求创建使用该密钥的上游请求，并把它放在 `x-goog-api-key` 请求头发给 Gemini；密钥不会进入请求体、URL、Cookie、日志、错误信息或 `UserContext`。上游返回 401/403 或无效密钥响应时，Worker 统一映射为 `API_KEY_INVALID`（401）并去除任何密钥片段。
@@ -177,7 +177,7 @@ npm run check   # typecheck + test + build
 ```
 
 - **Worker**：8 个测试文件、99 个测试，覆盖请求校验、图片校验、Prompt 与安全规则、Gemini 适配（结构化输出、重试、超时、限流映射、thought 过滤）、上游错误映射与密钥脱敏、密钥格式校验（含旧版 `AIza…` 与新版 `AQ.…` 密钥）、`/api/verify-key`、按请求创建 Provider、BYOK 路由（缺少/非法密钥不消耗限流、任何日志不回显密钥）、客户端限流与各 API 路由。
-- **前端**：17 个测试文件、195 个测试，覆盖设置（含 API 密钥与字体大小持久化与清洗、`AQ.…` 密钥）、上下文构造、格式化、压缩与缩略图、图片校验、API 客户端（密钥请求头、本地校验、`verifyApiKey`）与错误映射、地理编码、TTS 与语音选择、IndexedDB 历史、设置页「AI 密钥」卡片（保存/显示隐藏/清除/测试密钥/注意事项）与「字体大小」卡片（预览、持久化）、翻译页与结果页的密钥提示、「前往设置」跳转与结果页字号切换，以及 `App` 的完整交互流程（保存密钥 → 上传 → 预览 → 分析 → 结果 → 追问 → 历史 → 清除）。
+- **前端**：17 个测试文件、196 个测试，覆盖设置（含 API 密钥与字体大小持久化与清洗、`AQ.…` 密钥）、上下文构造、格式化、压缩与缩略图、图片校验、API 客户端（密钥请求头、本地校验、`verifyApiKey`）与错误映射、地理编码、TTS 与语音选择、IndexedDB 历史、设置页「AI 密钥」卡片（保存/显示隐藏/清除/测试密钥/注意事项）与「字体大小」卡片（预览、持久化）、翻译页与结果页的密钥提示、「前往设置」跳转与结果页字号切换，以及 `App` 的完整交互流程（保存密钥 → 上传 → 预览 → 分析 → 结果 → 追问 → 历史 → 清除）。
 - **构建**：`npm run build` 已通过；生成的 `sw.js` 含 `navigateFallbackDenylist: [/^\/api\//]`，无 `runtimeCaching`，`manifest.webmanifest` / 图标齐全。
 
 开发时还使用 **真实 Chrome（headless，390×844 移动视口）+ `wrangler dev` + 本地 mock Gemini 服务** 做过端到端冒烟：无密钥时被前端拦截并引导到设置、保存测试密钥后上传真实 JPEG → 高清模式压缩 → `/api/analyze`（`x-gemini-api-key` 仅出现在请求头）→ 结果页渲染 → 推荐追问 → `/api/followup` → 历史写入 IndexedDB → 关闭并刷新后恢复 → Service Worker 激活并预缓存应用外壳；控制台无错误。同时验证了缺少密钥返回 401 `API_KEY_REQUIRED`、格式错误返回 401 `API_KEY_INVALID`、`/api/verify-key` 返回 `{ valid: true }`、CORS 预检允许 `x-gemini-api-key`、超过客户端每分钟限额返回 429 与 `retryAfterSeconds`，以及 Worker 日志中不出现密钥。

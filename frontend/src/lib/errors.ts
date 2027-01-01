@@ -32,7 +32,7 @@ const FALLBACK_MESSAGES: Record<string, string> = {
   API_KEY_REQUIRED: "尚未设置 Gemini API 密钥，请先在「设置 → AI 密钥」中填写。",
   API_KEY_INVALID: "API 密钥无效或无权使用 Gemini 服务，请检查密钥后重试。",
   AI_UNAVAILABLE: "AI 服务暂时不可用，请稍后重试。",
-  AI_TIMEOUT: "AI 响应超时了，请检查网络后重试。",
+  AI_TIMEOUT: "AI 响应超时了，请稍后重试。",
   AI_BLOCKED: "AI 无法分析这张图片，请更换一张图片重试。",
   AI_INVALID_RESPONSE: "AI 返回的结果不完整，请重试。",
   NOT_FOUND: "接口不存在。",
@@ -72,7 +72,7 @@ export function describeError(error: unknown, _kind: "analyze" | "followup" = "a
     } else if (code === "API_KEY_REQUIRED" || code === "API_KEY_INVALID") {
       result.hint = "请前往「设置 → AI 密钥」检查密钥后重试。";
     } else if (code === "AI_TIMEOUT") {
-      result.hint = "请确认网络稳定后重试。";
+      result.hint = "复杂图片分析时间会更长；请点击「重试」再试一次，或换一张主体更清晰的照片。";
     } else if (code === "AI_INVALID_RESPONSE") {
       result.hint = "再次尝试通常可以解决。";
     } else if (code === "IMAGE_UNCLEAR") {

@@ -11,6 +11,8 @@ GEMINI_THINKING_LEVEL = "low"
 # Per-client (hashed CF-Connecting-IP) requests per minute shared by
 # /api/analyze, /api/followup and /api/verify-key.
 CLIENT_RATE_LIMIT_PER_MINUTE = "8"
+# Single Gemini request timeout (3,000-110,000 ms). Hard/ambiguous images can take >45s.
+REQUEST_TIMEOUT_MS = "75000"
 # Comma-separated list of browser origins allowed to call this API.
 # Production origin is the Cloudflare Pages site https://look-understand.pages.dev;
 # localhost origins are kept for local development and preview.

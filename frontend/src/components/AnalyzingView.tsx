@@ -8,6 +8,7 @@ const PROGRESS_MESSAGES = [
   "正在观察画面…",
   "正在识别文字与物体…",
   "正在结合你的位置与偏好解读…",
+  "图片较复杂，AI 正在仔细分析…",
   "快好了，请稍候…",
 ];
 
@@ -124,7 +125,7 @@ export function AnalyzingView({
             <span />
             <span />
           </div>
-          <p className={styles.statusHint}>通常需要 5–20 秒，请保持页面开启</p>
+          <p className={styles.statusHint}>通常需要 10–30 秒，复杂图片可能更久，请保持页面开启</p>
         </div>
       )}
     </div>

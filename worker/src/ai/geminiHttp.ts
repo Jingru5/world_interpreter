@@ -3,7 +3,7 @@ export const GEMINI_MESSAGES = {
   invalidKey: "API 密钥无效或无权使用 Gemini 服务，请检查密钥后重试。",
   quota: "你的 Gemini 密钥请求过多或额度已用完，请稍后再试。",
   unavailable: "AI 服务暂时不可用，请稍后重试。",
-  timeout: "AI 响应超时了，请检查网络后重试。",
+  timeout: "AI 响应超时了，请稍后重试。",
 } as const;
 
 export interface GeminiErrorInfo {

@@ -21,7 +21,7 @@ export const API_ERROR_DEFINITIONS: Record<ApiErrorCode, { status: number; messa
     message: "API 密钥无效或无权使用 Gemini 服务，请检查密钥后重试。",
   },
   AI_UNAVAILABLE: { status: 502, message: "AI 服务暂时不可用，请稍后重试。" },
-  AI_TIMEOUT: { status: 504, message: "AI 响应超时了，请检查网络后重试。" },
+  AI_TIMEOUT: { status: 504, message: "AI 响应超时了，请稍后重试。" },
   AI_BLOCKED: { status: 422, message: "AI 无法分析这张图片，请更换一张图片重试。" },
   AI_INVALID_RESPONSE: { status: 502, message: "AI 返回的结果不完整，请重试。" },
   NOT_FOUND: { status: 404, message: "接口不存在。" },

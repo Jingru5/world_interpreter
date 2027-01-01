@@ -363,6 +363,7 @@ describe("GeminiVisionProvider.analyze", () => {
       }),
     );
     expect(error.code).toBe("AI_TIMEOUT");
+    expect(error.message).toBe("AI 响应超时了，请稍后重试。");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

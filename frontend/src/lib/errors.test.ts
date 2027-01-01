@@ -58,9 +58,10 @@ describe("describeError", () => {
     expect(unavailable.retryable).toBe(true);
     expect(unavailable.hint).toBeUndefined();
 
-    const timeout = describeError(new ApiClientError("AI_TIMEOUT", "AI 响应超时了，请检查网络后重试。"));
+    const timeout = describeError(new ApiClientError("AI_TIMEOUT", "AI 响应超时了，请稍后重试。"));
     expect(timeout.retryable).toBe(true);
     expect(timeout.hint).toContain("重试");
+    expect(timeout.hint).toContain("复杂图片");
 
     const invalid = describeError(new ApiClientError("AI_INVALID_RESPONSE", "AI 返回的结果不完整，请重试。"));
     expect(invalid.retryable).toBe(true);

@@ -70,7 +70,8 @@ export function apiUrl(path: string): string {
   return `${apiBaseUrl()}${path}`;
 }
 
-const DEFAULT_TIMEOUT_MS = 100_000;
+/** Must stay above the Worker's 75s Gemini timeout so server error responses arrive first. */
+const DEFAULT_TIMEOUT_MS = 110_000;
 
 interface RawErrorBody {
   ok?: unknown;

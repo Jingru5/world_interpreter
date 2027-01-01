@@ -282,6 +282,7 @@ describe("TranslatePage analysis flow", () => {
     expect(getContext).toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "正在分析" })).toBeInTheDocument();
     expect(screen.getByText("正在观察画面…")).toBeInTheDocument();
+    expect(screen.getByText("通常需要 10–30 秒，复杂图片可能更久，请保持页面开启")).toBeInTheDocument();
     expect(onAnalyzed).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -394,6 +395,23 @@ describe("TranslatePage error handling", () => {
       { apiKey: TEST_KEY },
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows a helpful hint when AI analysis times out", async () => {
+    const user = userEvent.setup();
+    analyzeMock.mockRejectedValueOnce(
+      new ApiClientError("AI_TIMEOUT", "AI 响应超时了，请稍后重试。", { status: 504 }),
+    );
+    renderPage();
+
+    await uploadFile(user, imageFile());
+    await user.click(await screen.findByRole("button", { name: "开始分析" }));
+
+    const failure = await screen.findByRole("dialog", { name: "分析失败" });
+    expect(within(failure).getByRole("heading", { name: "分析没有完成" })).toBeInTheDocument();
+    expect(within(failure).getByText("AI 响应超时了，请稍后重试。")).toBeInTheDocument();
+    expect(within(failure).getByText(/复杂图片分析时间会更长/)).toBeInTheDocument();
+    expect(within(failure).getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
   it("shows a key-specific error with 前往设置 when the key is rejected", async () => {

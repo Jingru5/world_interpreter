@@ -4,7 +4,11 @@ import type { Env } from "./env";
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
 export const DEFAULT_THINKING_LEVEL = "low";
-export const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
+/**
+ * Harder images can make Gemini 3.8 Flash think for 45s+; 75s stays below Cloudflare's
+ * ~90s outbound-fetch cutoff while leaving the browser client (110s) room to receive the error.
+ */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 75_000;
 export const DEFAULT_ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173";
 
 const THINKING_LEVELS = new Set(["minimal", "low", "medium", "high"]);
