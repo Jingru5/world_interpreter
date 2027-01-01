@@ -27,7 +27,7 @@ function createProvider(
   return new GeminiVisionProvider({
     apiKey: "test-key",
     model: "gemini-test-model",
-    thinkingLevel: "medium",
+    thinkingLevel: "low",
     timeoutMs: 5_000,
     sleep: async () => undefined,
     fetchImpl,
@@ -81,7 +81,7 @@ describe("GeminiVisionProvider.analyze", () => {
     expect(promptText).toContain("东京都");
     expect(body.generationConfig.responseMimeType).toBe("application/json");
     expect(body.generationConfig.responseSchema).toBeTruthy();
-    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "medium" });
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
     // Deprecated sampling parameters must not be sent to Gemini 3.x models.
     expect(body.generationConfig).not.toHaveProperty("temperature");
     expect(body.generationConfig).not.toHaveProperty("topP");

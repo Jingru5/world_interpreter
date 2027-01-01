@@ -18,10 +18,10 @@ export const DEFAULT_GEMINI_FALLBACK_MODELS = [
 ] as const;
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
 /**
- * Balanced thinking effort: stronger reasoning for complex menus/labels than "low" while
- * staying inside the per-model timeout slices. Override with GEMINI_THINKING_LEVEL.
+ * Lower thinking effort keeps responses faster and reduces timeout risk on mobile photos
+ * (Gemini 3.8 Flash thinking can exceed 45s on hard images). Override with GEMINI_THINKING_LEVEL.
  */
-export const DEFAULT_THINKING_LEVEL = "medium";
+export const DEFAULT_THINKING_LEVEL = "low";
 /**
  * Total Gemini timeout budget for one analyze/followup request (primary retries and all fallback
  * models share it). Harder images can make Gemini 3.8 Flash think for 45s+, so the budget is 90s

@@ -88,7 +88,7 @@ npm run dev
 | --- | --- | --- |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | 主 Gemini 模型；可按需修改（也会用于「测试密钥」的模型查询） |
 | `GEMINI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite` | 有序备用模型列表（逗号分隔，最多 8 个，去重并忽略与主模型相同的项）：主模型返回 404/408/429/5xx（如 503 需求过高、密钥配额/频率受限）、网络失败，或在自身时间片内超时且总预算仍充足时，按顺序各尝试一次；各模型配额独立（按 AI Studio 免费层：`gemini-3.6-flash` 5 RPM/250K TPM/20 RPD、`gemini-3.5-flash-lite` 15 RPM/250K TPM/500 RPD、`gemini-3.1-flash-lite` 15 RPM/250K TPM/500 RPD，合计约 40 RPM / 1040 RPD）；设为空、`off`、`none` 或 `false` 关闭；旧变量 `GEMINI_FALLBACK_MODEL` 在新变量未设置时仍作为单项兼容别名生效。备用请求仍只使用请求头中的用户密钥 |
-| `GEMINI_THINKING_LEVEL` | `medium` | `minimal` / `low` / `medium` / `high`；默认 `medium` 在推理质量与按模型超时预算之间取平衡（如更看重速度可改为 `low`）；设为空、`off`、`none` 或 `false` 时不发送 `thinkingConfig` |
+| `GEMINI_THINKING_LEVEL` | `low` | `minimal` / `low` / `medium` / `high`；默认 `low` 以保证移动端拍照翻译的响应速度并降低按模型超时风险（需要更强推理可改为 `medium`）；设为空、`off`、`none` 或 `false` 时不发送 `thinkingConfig` |
 | `CLIENT_RATE_LIMIT_PER_MINUTE` | `8` | 每个客户端（按 CF 连接 IP 哈希）每分钟请求上限，`/api/analyze`、`/api/followup`、`/api/verify-key` 共用；缺少或格式错误的密钥不计入 |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:4173` | 允许跨域调用的前端源（逗号分隔，`*` 表示全部）；CORS 允许 `content-type` 与 `x-gemini-api-key` 请求头 |
 | `MAX_IMAGE_BYTES`（可选） | `3000000` | 单张图片解码后字节上限（50,000 – 10,000,000） |
@@ -192,7 +192,7 @@ npm run check   # typecheck + test + build
 
 开发时还使用 **真实 Chrome（headless，390×844 移动视口）+ `wrangler dev` + 本地 mock Gemini 服务** 做过端到端冒烟：无密钥时被前端拦截并引导到设置、保存测试密钥后上传真实 JPEG → 高清模式压缩 → `/api/analyze`（`x-gemini-api-key` 仅出现在请求头）→ 结果页渲染 → 推荐追问 → `/api/followup` → 历史写入 IndexedDB → 关闭并刷新后恢复 → Service Worker 激活并预缓存应用外壳；控制台无错误。同时验证了缺少密钥返回 401 `API_KEY_REQUIRED`、格式错误返回 401 `API_KEY_INVALID`、`/api/verify-key` 返回 `{ valid: true }`、CORS 预检允许 `x-gemini-api-key`、超过客户端每分钟限额返回 429 与 `retryAfterSeconds`，以及 Worker 日志中不出现密钥。
 
-**未验证项**：由于开发环境没有可用的 Gemini API Key，未对真实的 Google Gemini 接口发起在线请求；`GEMINI_THINKING_LEVEL=medium` 已设为默认并部署，但思考强度提高后真实响应耗时/超时率需在真实密钥下观察（如偏慢可改回 `low`）；上线后请在「设置 → AI 密钥」填入真实 Key 并点击「测试密钥」，再用一次识别确认模型名称（`GEMINI_MODEL`）在账号下可用。英文界面与 `targetLanguage=en` 的请求链路已用线上构建、真实 Chrome 390×844 和伪造密钥（触发 Worker 的 `API_KEY_INVALID` 英文错误页）验证；真实 Gemini 的英文输出质量待在真实密钥下实测。
+**未验证项**：由于开发环境没有可用的 Gemini API Key，未对真实的 Google Gemini 接口发起在线请求；上线后请在「设置 → AI 密钥」填入真实 Key 并点击「测试密钥」，再用一次识别确认模型名称（`GEMINI_MODEL`）在账号下可用。英文界面与 `targetLanguage=en` 的请求链路已用线上构建、真实 Chrome 390×844 和伪造密钥（触发 Worker 的 `API_KEY_INVALID` 英文错误页）验证；真实 Gemini 的英文输出质量待在真实密钥下实测。默认思考强度为 `low`（曾短暂默认 `medium`，因用户反馈恢复 `low` 以保证速度）。
 
 ## 已知限制
 
