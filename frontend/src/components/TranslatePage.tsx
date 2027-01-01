@@ -285,17 +285,23 @@ export function TranslatePage({
       </header>
 
       <section className={styles.hero} aria-label="取景示意">
-        <div className={styles.viewfinder} aria-hidden="true">
-          <span className={`${styles.brk} ${styles.brkTL}`} />
-          <span className={`${styles.brk} ${styles.brkTR}`} />
-          <span className={`${styles.brk} ${styles.brkBL}`} />
-          <span className={`${styles.brk} ${styles.brkBR}`} />
-          <span className={styles.scanBeam} />
-          <div className={styles.heroCenter}>
-            <EyeMark width={44} height={44} />
+        <button type="button" className={styles.captureButton} onClick={openCamera}>
+          <span className={`${styles.brk} ${styles.brkTL}`} aria-hidden="true" />
+          <span className={`${styles.brk} ${styles.brkTR}`} aria-hidden="true" />
+          <span className={`${styles.brk} ${styles.brkBL}`} aria-hidden="true" />
+          <span className={`${styles.brk} ${styles.brkBR}`} aria-hidden="true" />
+          <span className={styles.scanBeam} aria-hidden="true" />
+          <span className={styles.heroCenter}>
+            <span className={styles.heroIcon} aria-hidden="true">
+              <EyeMark width={44} height={44} />
+            </span>
             <span className={styles.heroCenterText}>对准 · 拍摄 · 理解</span>
-          </div>
-        </div>
+            <span className={styles.heroAction}>
+              <CameraIcon width={15} height={15} aria-hidden="true" />
+              <span>点击打开相机</span>
+            </span>
+          </span>
+        </button>
         <div className={styles.heroFoot}>
           <p className={styles.heroLine}>菜单 · 商品 · 药品 · 展品 · 说明书 · 标识 · 花草</p>
           <p className={styles.heroSub}>不用选择类别，拍下后自动识别场景并解读</p>
@@ -314,17 +320,6 @@ export function TranslatePage({
       ) : null}
 
       <div className={styles.actions}>
-        <button type="button" className={styles.cameraButton} onClick={openCamera}>
-          <span className={styles.actionIcon} aria-hidden="true">
-            <CameraIcon width={22} height={22} />
-          </span>
-          <span className={styles.actionText}>
-            <span className={styles.actionTitle}>拍照</span>
-            <span className={styles.actionSub} aria-hidden="true">
-              打开相机对准目标
-            </span>
-          </span>
-        </button>
         <button type="button" className={styles.uploadButton} onClick={openUploadPicker}>
           <span className={styles.actionIconOutline} aria-hidden="true">
             <UploadIcon width={21} height={21} />

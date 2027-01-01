@@ -61,21 +61,39 @@
   overflow: hidden;
 }
 
-.viewfinder {
+.captureButton {
   position: relative;
+  width: 100%;
   height: 212px;
+  padding: 0;
   border-radius: 19px;
   border: 1px solid rgba(245, 241, 232, 0.12);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
+  appearance: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
   background:
     radial-gradient(circle at 72% 22%, rgba(88, 116, 255, 0.4), transparent 55%),
     radial-gradient(circle at 18% 88%, rgba(255, 198, 122, 0.2), transparent 52%),
     repeating-linear-gradient(0deg, rgba(245, 241, 232, 0.045) 0 1px, transparent 1px 34px),
     repeating-linear-gradient(90deg, rgba(245, 241, 232, 0.045) 0 1px, transparent 1px 34px),
     #15171d;
+  transition: border-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+@media (hover: hover) {
+  .captureButton:hover {
+    border-color: rgba(245, 241, 232, 0.42);
+    box-shadow: inset 0 0 0 1px rgba(245, 241, 232, 0.14);
+  }
+}
+
+.captureButton:active {
+  transform: scale(0.992);
 }
 
 .brk {
@@ -136,10 +154,16 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   color: rgba(245, 241, 232, 0.94);
   text-align: center;
   padding: 0 20px;
+}
+
+.heroIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .heroCenterText {
@@ -147,7 +171,22 @@
   font-weight: 600;
   letter-spacing: 0.32em;
   text-indent: 0.32em;
-  color: rgba(245, 241, 232, 0.9);
+  color: rgba(245, 241, 232, 0.92);
+}
+
+.heroAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 241, 232, 0.26);
+  background: rgba(245, 241, 232, 0.12);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(245, 241, 232, 0.95);
 }
 
 .heroFoot {
@@ -176,7 +215,6 @@
   margin-bottom: 14px;
 }
 
-.cameraButton,
 .uploadButton {
   width: 100%;
   display: flex;
@@ -187,31 +225,14 @@
   cursor: pointer;
   text-align: left;
   transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
-}
-
-.cameraButton:active,
-.uploadButton:active {
-  transform: scale(0.985);
-}
-
-.cameraButton {
-  border: none;
-  background: var(--accent);
-  color: #fff;
-  box-shadow: 0 18px 30px -16px rgba(43, 76, 242, 0.75);
-}
-
-@media (hover: hover) {
-  .cameraButton:hover {
-    background: var(--accent-strong);
-  }
-}
-
-.uploadButton {
   border: 1px solid var(--line-strong);
   background: var(--card);
   color: var(--ink);
   box-shadow: var(--shadow-card);
+}
+
+.uploadButton:active {
+  transform: scale(0.985);
 }
 
 @media (hover: hover) {
@@ -220,7 +241,6 @@
   }
 }
 
-.actionIcon,
 .actionIconOutline {
   flex: 0 0 auto;
   width: 44px;
@@ -229,14 +249,6 @@
   align-items: center;
   justify-content: center;
   border-radius: 14px;
-}
-
-.actionIcon {
-  background: rgba(255, 255, 255, 0.17);
-  color: #fff;
-}
-
-.actionIconOutline {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -248,12 +260,6 @@
   min-width: 0;
 }
 
-.actionTitle {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
 .actionTitleDark {
   font-size: 17px;
   font-weight: 700;
@@ -263,10 +269,6 @@
 .actionSub {
   font-size: 12.5px;
   color: var(--muted);
-}
-
-.cameraButton .actionSub {
-  color: rgba(255, 255, 255, 0.8);
 }
 
 .fileInput {

@@ -98,12 +98,16 @@ beforeEach(() => {
 });
 
 describe("TranslatePage landing", () => {
-  it("renders the brand, tagline, two primary actions and no history section when empty", () => {
+  it("renders the brand, tagline, viewfinder capture button, upload action and no history section when empty", () => {
     renderPage();
 
     expect(screen.getByRole("heading", { level: 1, name: "Look & Understand" })).toBeInTheDocument();
     expect(screen.getByText("看见什么，就理解什么。")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "拍照" })).toBeInTheDocument();
+    const hero = screen.getByRole("region", { name: "取景示意" });
+    const captureButton = within(hero).getByRole("button", { name: /对准 · 拍摄 · 理解/ });
+    expect(captureButton).toHaveTextContent("点击打开相机");
+    // The viewfinder itself is the only camera trigger; there is no separate 拍照 button.
+    expect(screen.queryByRole("button", { name: "拍照" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "上传照片" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "最近识别" })).not.toBeInTheDocument();
 
@@ -171,10 +175,10 @@ describe("TranslatePage landing", () => {
     expect(screen.getByText("共 1 条 · 仅保存在本机")).toBeInTheDocument();
   });
 
-  it("opens the camera overlay and returns to the landing screen when closed", async () => {
+  it("opens the camera overlay from the viewfinder button and returns to the landing screen when closed", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(screen.getByRole("button", { name: "拍照" }));
+    await user.click(screen.getByRole("button", { name: /对准 · 拍摄 · 理解/ }));
     expect(await screen.findByRole("dialog", { name: "拍照" })).toBeInTheDocument();
     // jsdom has no camera; the overlay explains the situation and offers a way back.
     expect(await screen.findByText(/当前浏览器无法使用相机|没有找到可用的相机|相机权限被拒绝|无法打开相机/)).toBeInTheDocument();
