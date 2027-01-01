@@ -86,6 +86,32 @@ describe("verifyGeminiApiKey", () => {
     expect(error.message).toContain("密钥");
   });
 
+  it("classifies daily 429 quota errors and reads RetryInfo delay", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(
+        {
+          error: {
+            code: 429,
+            message: "You exceeded your current quota",
+            status: "RESOURCE_EXHAUSTED",
+            details: [
+              {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+              },
+              { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "42s" },
+            ],
+          },
+        },
+        429,
+      )) as typeof fetch;
+    const error = await expectVerifyError(verifyGeminiApiKey(baseOptions(fetchImpl)));
+    expect(error.code).toBe("QUOTA_EXCEEDED");
+    expect(error.retryAfterSeconds).toBe(42);
+    expect(error.message).toContain("今日额度");
+    expect(error.message).not.toContain("Resource");
+  });
+
   it("maps 404, 5xx and network failures to AI_UNAVAILABLE", async () => {
     for (const status of [404, 503]) {
       const fetchImpl = vi.fn(async () =>

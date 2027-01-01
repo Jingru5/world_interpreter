@@ -496,6 +496,45 @@ describe("POST /api/analyze", () => {
     }
   });
 
+  it("falls back to GEMINI_FALLBACK_MODEL when the primary model is rate-limited (429)", async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (String(input).includes("gemini-primary")) {
+        return jsonFetchResponse(
+          {
+            error: {
+              code: 429,
+              message: "You exceeded your current quota",
+              status: "RESOURCE_EXHAUSTED",
+              details: [
+                {
+                  "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                  violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+                },
+              ],
+            },
+          },
+          429,
+        );
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as typeof fetch;
+    const app = createApp({ fetchImpl, logger: quietLogger, sleep: async () => undefined });
+    const res = await app.request(
+      authPost("/api/analyze", makeAnalyzeBody()),
+      undefined,
+      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODEL: "gemini-backup" }),
+    );
+    expect(res.status).toBe(200);
+    const body = await jsonBody<ApiSuccessBody<AnalysisResult>>(res);
+    expect(body.data.title).toBe("豚骨拉面");
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-primary:generateContent",
+      "gemini-backup:generateContent",
+    ]);
+  });
+
   it("returns 502 with a busy message when primary and fallback are both overloaded", async () => {
     const fetchImpl = (async () =>
       jsonFetchResponse(

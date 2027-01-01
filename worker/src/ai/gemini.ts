@@ -11,7 +11,13 @@ import {
 } from "../schemas/analysis";
 import { parseImageDataUrl } from "../utils/image";
 import { VisionProviderError } from "./errors";
-import { GEMINI_MESSAGES, readGeminiErrorInfo, redactSecret } from "./geminiHttp";
+import {
+  GEMINI_MESSAGES,
+  quotaErrorMessage,
+  readGeminiErrorInfo,
+  redactSecret,
+  type GeminiErrorInfo,
+} from "./geminiHttp";
 import { geminiAnalysisResponseSchema, geminiFollowupResponseSchema } from "./responseSchemas";
 import type { AnalyzeInput, FollowupInput, VisionProvider } from "./VisionProvider";
 
@@ -29,7 +35,7 @@ export interface GeminiVisionProviderOptions {
   model: string;
   /**
    * Optional backup model tried once when the primary model is unavailable
-   * (HTTP 404/408/5xx or network failure). Empty/undefined disables fallback.
+   * (HTTP 404/408/429/5xx or network failure). Empty/undefined disables fallback.
    */
   fallbackModel?: string;
   /** "minimal" | "low" | "medium" | "high"; empty/undefined omits thinkingConfig. */
@@ -88,7 +94,6 @@ const MIN_RETRY_BUDGET_MS = 1_000;
 
 const MESSAGES = {
   invalidKey: GEMINI_MESSAGES.invalidKey,
-  quota: GEMINI_MESSAGES.quota,
   unavailable: GEMINI_MESSAGES.unavailable,
   busy: GEMINI_MESSAGES.busy,
   badImage: "AI 服务暂时无法处理这张图片，请换一张照片或稍后再试。",
@@ -104,11 +109,13 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Network failures and 404/408/5xx responses may mean the primary model is overloaded or
- * retired, so trying a different model can succeed. Timeouts, quota, bad keys, blocked
- * content, other 4xx responses and malformed outputs are not model-availability issues.
+ * Network failures, 404/408/429/5xx responses may mean the primary model is overloaded,
+ * retired, or rate-limited for this key/project while the backup model still has capacity or
+ * a separate quota, so trying it once can succeed. Timeouts, bad keys, blocked content, other
+ * 4xx responses and malformed outputs are not model-availability issues.
  */
 function isModelAvailabilityError(error: VisionProviderError): boolean {
+  if (error.code === "QUOTA_EXCEEDED") return error.upstreamStatus === 429;
   if (error.code !== "AI_UNAVAILABLE") return false;
   const status = error.upstreamStatus;
   if (status !== undefined) return status === 404 || status === 408 || status >= 500;
@@ -394,7 +401,7 @@ export class GeminiVisionProvider implements VisionProvider {
       const errorInfo = await this.readErrorInfo(response);
 
       if (response.status === 429) {
-        throw new VisionProviderError("QUOTA_EXCEEDED", MESSAGES.quota, {
+        throw new VisionProviderError("QUOTA_EXCEEDED", quotaErrorMessage(errorInfo), {
           upstreamStatus: 429,
           upstreamDetail: errorInfo.message,
           retryAfterSeconds: errorInfo.retryAfterSeconds,
@@ -506,9 +513,7 @@ export class GeminiVisionProvider implements VisionProvider {
     return raw;
   }
 
-  private async readErrorInfo(
-    response: Response,
-  ): Promise<{ message: string; apiKeyInvalid: boolean; retryAfterSeconds?: number }> {
+  private async readErrorInfo(response: Response): Promise<GeminiErrorInfo> {
     const info = await readGeminiErrorInfo(response);
     return { ...info, message: redactSecret(info.message, this.apiKey) };
   }

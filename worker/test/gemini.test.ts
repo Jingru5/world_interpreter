@@ -491,7 +491,114 @@ describe("GeminiVisionProvider fallback model", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
-  it("does not fall back on invalid keys, quota, bad requests or timeouts", async () => {
+  it("falls back to the backup model on HTTP 429 quota/rate-limit errors", async () => {
+    const calls: string[] = [];
+    const usages: GeminiUsage[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (String(input).includes("gemini-test-model")) {
+        return jsonFetchResponse(
+          {
+            error: {
+              code: 429,
+              message: "You exceeded your current quota",
+              status: "RESOURCE_EXHAUSTED",
+              details: [
+                {
+                  "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                  violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+                },
+              ],
+            },
+          },
+          429,
+        );
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    });
+    const result = await createProvider(fetchImpl as unknown as typeof fetch, {
+      ...fallbackOptions,
+      onUsage: (usage) => usages.push(usage),
+    }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+
+    expect(result.title).toBe("豚骨拉面");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain("/models/gemini-test-model:generateContent");
+    expect(calls[1]).toContain("/models/gemini-backup:generateContent");
+    expect(usages[0]!.model).toBe("gemini-backup");
+  });
+
+  it("classifies 429 quota failures and reads RetryInfo delay when both models fail", async () => {
+    const dailyFetch = vi.fn(async () =>
+      jsonFetchResponse(
+        {
+          error: {
+            code: 429,
+            message: "You exceeded your current quota",
+            status: "RESOURCE_EXHAUSTED",
+            details: [
+              {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+              },
+              { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "42s" },
+            ],
+          },
+        },
+        429,
+      ),
+    );
+    const dailyError = await expectProviderError(
+      createProvider(dailyFetch as unknown as typeof fetch, fallbackOptions).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(dailyError.code).toBe("QUOTA_EXCEEDED");
+    expect(dailyError.upstreamStatus).toBe(429);
+    expect(dailyError.retryAfterSeconds).toBe(42);
+    expect(dailyError.message).toContain("今日额度");
+    expect(dailyError.message).not.toContain("Resource");
+    expect(dailyFetch).toHaveBeenCalledTimes(2);
+    expect(dailyError.upstreamDetail).toContain("primary gemini-test-model");
+    expect(dailyError.upstreamDetail).toContain("fallback gemini-backup");
+    expect(dailyError.upstreamDetail).toContain("GenerateRequestsPerDayPerProjectPerModel-FreeTier");
+
+    const rateFetch = vi.fn(async () =>
+      jsonFetchResponse(
+        {
+          error: {
+            code: 429,
+            message: "Quota exceeded for quota metric 'Generate Content API requests per minute'",
+            status: "RESOURCE_EXHAUSTED",
+            details: [
+              {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                violations: [{ quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" }],
+              },
+              { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "17s" },
+            ],
+          },
+        },
+        429,
+      ),
+    );
+    const rateError = await expectProviderError(
+      createProvider(rateFetch as unknown as typeof fetch, fallbackOptions).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(rateError.code).toBe("QUOTA_EXCEEDED");
+    expect(rateError.retryAfterSeconds).toBe(17);
+    expect(rateError.message).toContain("请求频率");
+    expect(rateError.message).not.toContain("requests per minute");
+    expect(rateFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fall back on invalid keys, bad requests or timeouts", async () => {
     const invalidKeyFetch = vi.fn(async () =>
       jsonFetchResponse(
         {
@@ -513,19 +620,6 @@ describe("GeminiVisionProvider fallback model", () => {
     );
     expect(keyError.code).toBe("API_KEY_INVALID");
     expect(invalidKeyFetch).toHaveBeenCalledTimes(1);
-
-    const quotaFetch = vi.fn(async () =>
-      jsonFetchResponse({ error: { message: "Resource exhausted", status: "RESOURCE_EXHAUSTED" } }, 429),
-    );
-    const quotaError = await expectProviderError(
-      createProvider(quotaFetch as unknown as typeof fetch, fallbackOptions).analyze({
-        image: VALID_JPEG_DATA_URL,
-        context: makeContext(),
-        language: "zh-CN",
-      }),
-    );
-    expect(quotaError.code).toBe("QUOTA_EXCEEDED");
-    expect(quotaFetch).toHaveBeenCalledTimes(1);
 
     const badRequestFetch = vi.fn(async () =>
       jsonFetchResponse(

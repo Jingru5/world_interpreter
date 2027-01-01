@@ -1,6 +1,6 @@
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../config";
 import { VisionProviderError } from "./errors";
-import { GEMINI_MESSAGES, readGeminiErrorInfo, redactSecret } from "./geminiHttp";
+import { GEMINI_MESSAGES, quotaErrorMessage, readGeminiErrorInfo, redactSecret } from "./geminiHttp";
 
 export interface VerifyGeminiKeyOptions {
   apiKey: string;
@@ -63,7 +63,7 @@ export async function verifyGeminiApiKey(options: VerifyGeminiKeyOptions): Promi
   const info = await readGeminiErrorInfo(response);
   const detail = redactSecret(info.message, apiKey);
   if (response.status === 429) {
-    throw new VisionProviderError("QUOTA_EXCEEDED", GEMINI_MESSAGES.quota, {
+    throw new VisionProviderError("QUOTA_EXCEEDED", quotaErrorMessage(info), {
       upstreamStatus: 429,
       upstreamDetail: detail,
       retryAfterSeconds: info.retryAfterSeconds,
