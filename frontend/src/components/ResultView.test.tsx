@@ -101,6 +101,75 @@ describe("ResultView dynamic rendering", () => {
     expect(screen.getByText(/医疗、用药、法律与安全相关信息请以实物说明或专业人士意见为准/)).toBeInTheDocument();
   });
 
+  it("shows the one-sentence conclusion and key points first in large type, with details below", () => {
+    renderResult();
+
+    const conclusion = screen.getByRole("region", { name: "先看结论" });
+    expect(within(conclusion).getByText("这是一碗猪骨汤拉面，汤底浓郁，建议趁热吃。")).toBeInTheDocument();
+    const points = within(conclusion).getByRole("list", { name: "关键要点" });
+    expect(within(points).getByText("汤底由猪骨熬制，含猪肉成分。")).toBeInTheDocument();
+    expect(within(points).getByText("趁热先喝汤，可按喜好加面。")).toBeInTheDocument();
+
+    const details = screen.getByRole("region", { name: "详细说明" });
+    expect(within(details).getByText("这是一碗日式豚骨拉面，汤底由猪骨长时间熬制。")).toBeInTheDocument();
+    expect(conclusion.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("falls back to the summary for older saved results without conclusion fields or a staff card", () => {
+    const entry = makeEntry({
+      result: makeAnalysisResult({ bottomLine: undefined, keyPoints: undefined, staffCard: undefined }),
+    });
+    renderResult({ entry });
+
+    const conclusion = screen.getByRole("region", { name: "先看结论" });
+    expect(within(conclusion).getByText("这是一碗日式豚骨拉面，汤底由猪骨长时间熬制。")).toBeInTheDocument();
+    expect(within(conclusion).queryByRole("list", { name: "关键要点" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /给店员\/医生看/ })).not.toBeInTheDocument();
+  });
+
+  it("opens and closes the staff communication card from the conclusion card", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderResult();
+
+    await user.click(screen.getByRole("button", { name: "给店员/医生看（日语）" }));
+    const staffDialog = screen.getByRole("dialog", { name: "给店员看" });
+    expect(within(staffDialog).getByText(/翻訳アプリを使っています/)).toBeInTheDocument();
+
+    await user.click(within(staffDialog).getByRole("button", { name: "关闭沟通卡" }));
+    expect(screen.queryByRole("dialog", { name: "给店员看" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "识别结果" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "给店员/医生看（日语）" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "给店员看" })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows every analyzed photo and sends all of them with follow-up questions", async () => {
+    const user = userEvent.setup();
+    const secondImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+    const base = makeEntry();
+    const entry = makeEntry({
+      imageDataUrl: base.imageDataUrl,
+      imageDataUrls: [base.imageDataUrl, secondImage],
+    });
+    askFollowupMock.mockResolvedValueOnce(
+      askSuccess({ answer: "背面写着保质期到年底。", language: "zh-CN" }),
+    );
+    renderResult({ entry });
+
+    expect(screen.getByText("查看原图（2 张）")).toBeInTheDocument();
+    expect(screen.getAllByRole("img")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "汤底是怎么做的？" }));
+    expect(askFollowupMock).toHaveBeenCalledWith(
+      expect.objectContaining({ images: [base.imageDataUrl, secondImage] }),
+      { apiKey: TEST_KEY },
+    );
+    expect(await screen.findByText("背面写着保质期到年底。")).toBeInTheDocument();
+  });
+
   it("shows uncertainty for medium and low evidence levels and offers retake for low", () => {
     const medium = makeEntry({ result: makeAnalysisResult({ evidenceLevel: "medium" }) });
     const first = renderResult({ entry: medium });
@@ -201,7 +270,7 @@ describe("ResultView follow-up questions", () => {
     expect(askFollowupMock).toHaveBeenCalledTimes(1);
     expect(askFollowupMock).toHaveBeenCalledWith(
       {
-        image: entry.imageDataUrl,
+        images: [entry.imageDataUrl],
         previousResult: entry.result,
         question: "汤底是怎么做的？",
         context: makeContext(),

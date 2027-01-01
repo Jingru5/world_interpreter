@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { pickChineseVoice, SPEECH_LANG } from "../lib/tts";
+import { pickVoiceForLanguage, SPEECH_LANG } from "../lib/tts";
 
 export type SpeechStatus = "idle" | "speaking" | "paused";
 
 export interface UseSpeechResult {
   supported: boolean;
   status: SpeechStatus;
-  hasChineseVoice: boolean;
+  hasVoice: boolean;
   voicesLoaded: boolean;
-  /** Shown when no Chinese TTS voice is available on this device. */
+  /** Shown when no TTS voice for the requested language is available on this device. */
   notice?: string;
   toggle: () => void;
   stop: () => void;
@@ -30,10 +30,12 @@ function getUtteranceCtor(): UtteranceCtor | null {
   return typeof ctor === "function" ? ctor : null;
 }
 
-const NO_VOICE_NOTICE = "未检测到中文语音，朗读可能没有声音或使用系统默认语音。";
-
 /** Browser text-to-speech (Web Speech API) with play / pause / resume / stop and cleanup. */
-export function useSpeech(text: string, lang: string = SPEECH_LANG): UseSpeechResult {
+export function useSpeech(
+  text: string,
+  lang: string = SPEECH_LANG,
+  voiceLabel = "中文",
+): UseSpeechResult {
   const synthRef = useRef<SpeechSynthesis | null>(null);
   const [supported] = useState<boolean>(() => {
     const synth = getSynth();
@@ -94,7 +96,7 @@ export function useSpeech(text: string, lang: string = SPEECH_LANG): UseSpeechRe
     };
   }, []);
 
-  const choice = useMemo(() => pickChineseVoice(voices), [voices]);
+  const choice = useMemo(() => pickVoiceForLanguage(voices, lang), [voices, lang]);
 
   const toggle = useCallback(() => {
     const synth = synthRef.current;
@@ -165,9 +167,11 @@ export function useSpeech(text: string, lang: string = SPEECH_LANG): UseSpeechRe
   return {
     supported,
     status,
-    hasChineseVoice: choice.hasChineseVoice,
+    hasVoice: choice.hasVoice,
     voicesLoaded,
-    ...(voicesLoaded && !choice.hasChineseVoice ? { notice: NO_VOICE_NOTICE } : {}),
+    ...(voicesLoaded && !choice.hasVoice
+      ? { notice: `未检测到${voiceLabel}语音，朗读可能没有声音或使用系统默认语音。` }
+      : {}),
     toggle,
     stop,
   };

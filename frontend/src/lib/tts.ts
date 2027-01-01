@@ -9,8 +9,18 @@ export interface VoiceChoice {
   hasChineseVoice: boolean;
 }
 
+export interface LanguageVoiceChoice {
+  voice: SpeechSynthesisVoice | null;
+  hasVoice: boolean;
+}
+
 function normalizeLang(lang: string): string {
   return lang.trim().toLowerCase().replace(/_/g, "-");
+}
+
+function isChineseLanguage(lang: string): boolean {
+  const normalized = normalizeLang(lang);
+  return normalized === "zh" || normalized.startsWith("zh-") || normalized === "cmn" || normalized.startsWith("cmn-");
 }
 
 function scoreVoice(voice: SpeechSynthesisVoice): number {
@@ -40,6 +50,38 @@ export function pickChineseVoice(voices: readonly SpeechSynthesisVoice[] | null 
   return { voice: best, hasChineseVoice: best !== null };
 }
 
+/**
+ * Picks the best voice matching any BCP-47 language tag (used by the local-language staff card).
+ * Chinese tags reuse the zh-CN-first preference; other languages prefer an exact region match,
+ * then a same-language voice.
+ */
+export function pickVoiceForLanguage(
+  voices: readonly SpeechSynthesisVoice[] | null | undefined,
+  lang: string,
+): LanguageVoiceChoice {
+  if (isChineseLanguage(lang)) {
+    const choice = pickChineseVoice(voices);
+    return { voice: choice.voice, hasVoice: choice.hasChineseVoice };
+  }
+  const target = normalizeLang(lang);
+  const primary = target.split("-")[0] ?? "";
+  let best: SpeechSynthesisVoice | null = null;
+  let bestScore = 0;
+  for (const voice of voices ?? []) {
+    const voiceLang = normalizeLang(voice.lang || "");
+    let score = 0;
+    if (voiceLang === target) score = 100;
+    else if (voiceLang.startsWith(`${target}-`)) score = 90;
+    else if (voiceLang === primary) score = 80;
+    else if (primary && voiceLang.startsWith(`${primary}-`)) score = 70;
+    if (score > bestScore) {
+      best = voice;
+      bestScore = score;
+    }
+  }
+  return { voice: best, hasVoice: best !== null };
+}
+
 function cleanForSpeech(text: string): string {
   return text
     .replace(/[•·●▪◦]/g, "")
@@ -50,10 +92,14 @@ function cleanForSpeech(text: string): string {
     .trim();
 }
 
-/** Builds the spoken script: title, summary, each section, then warnings. */
+/** Builds the spoken script: title, conclusion, key points, summary, sections, then warnings. */
 export function buildSpeechText(result: AnalysisResult): string {
   const parts: string[] = [];
   if (result.title) parts.push(cleanForSpeech(result.title));
+  if (result.bottomLine) parts.push(cleanForSpeech(result.bottomLine));
+  if (result.keyPoints && result.keyPoints.length > 0) {
+    parts.push(`要点：${result.keyPoints.map(cleanForSpeech).filter(Boolean).join("。")}`);
+  }
   parts.push(cleanForSpeech(result.summary));
   for (const section of result.sections) {
     const heading = cleanForSpeech(section.heading);

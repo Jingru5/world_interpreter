@@ -15,6 +15,7 @@ import {
   fetchHealth,
   fetchPublicConfig,
   mergePublicConfig,
+  translateStaffMessage,
   verifyApiKey,
 } from "./api";
 
@@ -57,10 +58,13 @@ describe("apiUrl", () => {
 });
 
 describe("analyzeImage", () => {
-  it("POSTs image and context as JSON with the personal key only in the header", async () => {
+  it("POSTs images and context as JSON with the personal key only in the header", async () => {
     const result = makeAnalysisResult();
     const fetchMock = jsonFetch({ ok: true, data: result, meta: { requestId: "req-1" } });
-    const input = { image: "data:image/jpeg;base64,AAAA", context: makeContext() };
+    const input = {
+      images: ["data:image/jpeg;base64,AAAA", "data:image/png;base64,BBBB"],
+      context: makeContext(),
+    };
 
     const response = await analyzeImage(input, {
       fetchImpl: fetchMock as unknown as typeof fetch,
@@ -87,7 +91,7 @@ describe("analyzeImage", () => {
     const result = makeAnalysisResult();
     const fetchImpl = jsonFetch({ ok: true, data: result }) as unknown as typeof fetch;
     const response = await analyzeImage(
-      { image: "data:image/jpeg;base64,AAAA", context: makeContext() },
+      { images: ["data:image/jpeg;base64,AAAA"], context: makeContext() },
       { fetchImpl, apiKey: TEST_KEY },
     );
     expect(response.result).toEqual(result);
@@ -99,7 +103,7 @@ describe("analyzeImage", () => {
     for (const apiKey of [undefined, "", "   "]) {
       await expect(
         analyzeImage(
-          { image: "data:image/jpeg;base64,AAAA", context: makeContext() },
+          { images: ["data:image/jpeg;base64,AAAA"], context: makeContext() },
           { fetchImpl: fetchMock as unknown as typeof fetch, ...(apiKey === undefined ? {} : { apiKey }) },
         ),
       ).rejects.toMatchObject({ code: "API_KEY_REQUIRED" });
@@ -120,7 +124,7 @@ describe("analyzeImage", () => {
     ]) {
       await expect(
         analyzeImage(
-          { image: "data:image/jpeg;base64,AAAA", context: makeContext() },
+          { images: ["data:image/jpeg;base64,AAAA"], context: makeContext() },
           { fetchImpl: fetchMock as unknown as typeof fetch, apiKey },
         ),
       ).rejects.toMatchObject({ code: "API_KEY_INVALID" });
@@ -131,7 +135,7 @@ describe("analyzeImage", () => {
   it("accepts new-format AQ. keys (with a dot) and sends them only in the key header", async () => {
     const fetchMock = jsonFetch({ ok: true, data: makeAnalysisResult() });
     const response = await analyzeImage(
-      { image: "data:image/jpeg;base64,AAAA", context: makeContext() },
+      { images: ["data:image/jpeg;base64,AAAA"], context: makeContext() },
       { fetchImpl: fetchMock as unknown as typeof fetch, apiKey: `  ${AQ_KEY}  ` },
     );
     expect(response.result.title).toBe("日式豚骨拉面");
@@ -152,7 +156,7 @@ describe("askFollowup", () => {
     const fetchMock = jsonFetch({ ok: true, data: answer });
     const previousResult = makeAnalysisResult();
     const input = {
-      image: "data:image/jpeg;base64,AAAA",
+      images: ["data:image/jpeg;base64,AAAA", "data:image/png;base64,BBBB"],
       previousResult,
       question: "汤底是怎么做的？",
       context: makeContext(),
@@ -177,7 +181,7 @@ describe("askFollowup", () => {
     await expect(
       askFollowup(
         {
-          image: "data:image/jpeg;base64,AAAA",
+          images: ["data:image/jpeg;base64,AAAA"],
           previousResult: makeAnalysisResult(),
           question: "这道菜辣吗？",
           context: makeContext(),
@@ -185,6 +189,56 @@ describe("askFollowup", () => {
         { fetchImpl: fetchMock as unknown as typeof fetch, apiKey: "" },
       ),
     ).rejects.toMatchObject({ code: "API_KEY_REQUIRED" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("translateStaffMessage", () => {
+  it("POSTs the message, previous result and context with the key only in the header", async () => {
+    const translation = {
+      languageCode: "ja-JP",
+      languageName: "日语",
+      localText: "ピーナッツアレルギーがあります。この料理にピーナッツは入っていますか？",
+    };
+    const fetchMock = jsonFetch({ ok: true, data: translation, meta: { requestId: "req-staff" } });
+    const input = {
+      previousResult: makeAnalysisResult(),
+      message: "我对花生过敏，请确认这道菜不含花生。",
+      context: makeContext(),
+    };
+    const response = await translateStaffMessage(input, {
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      apiKey: TEST_KEY,
+    });
+    expect(response.translation).toEqual(translation);
+    expect(response.meta).toEqual({ requestId: "req-staff" });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe("/api/staff-message");
+    expect(init?.method).toBe("POST");
+    expect(init?.headers).toMatchObject({
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      [API_KEY_HEADER]: TEST_KEY,
+    });
+    expect(JSON.parse(String(init?.body))).toEqual(input);
+    expect(String(url)).not.toContain(TEST_KEY);
+    expect(String(init?.body)).not.toContain(TEST_KEY);
+  });
+
+  it("requires a valid key before fetching", async () => {
+    const fetchMock = vi.fn();
+    await expect(
+      translateStaffMessage(
+        { previousResult: makeAnalysisResult(), message: "这个多少钱？", context: makeContext() },
+        { fetchImpl: fetchMock as unknown as typeof fetch, apiKey: "" },
+      ),
+    ).rejects.toMatchObject({ code: "API_KEY_REQUIRED" });
+    await expect(
+      translateStaffMessage(
+        { previousResult: makeAnalysisResult(), message: "这个多少钱？", context: makeContext() },
+        { fetchImpl: fetchMock as unknown as typeof fetch, apiKey: "short" },
+      ),
+    ).rejects.toMatchObject({ code: "API_KEY_INVALID" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -253,6 +307,7 @@ describe("fetchHealth and fetchPublicConfig", () => {
     const fetchMock = jsonFetch({ ok: true, data: { maxImageBytes: 1_500_000 } });
     const config = await fetchPublicConfig({ fetchImpl: fetchMock as unknown as typeof fetch });
     expect(config).toEqual({ ...DEFAULT_PUBLIC_CONFIG, maxImageBytes: 1_500_000 });
+    expect(config.maxImages).toBe(4);
     expect(config).not.toHaveProperty("dailyRequestLimit");
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/config");
   });
@@ -271,7 +326,7 @@ describe("error handling", () => {
     let caught: unknown;
     try {
       await analyzeImage(
-        { image: "data:image/jpeg;base64,AAAA", context: makeContext() },
+        { images: ["data:image/jpeg;base64,AAAA"], context: makeContext() },
         { fetchImpl, apiKey: TEST_KEY },
       );
     } catch (error) {
@@ -309,7 +364,7 @@ describe("error handling", () => {
       throw new TypeError("Failed to fetch");
     }) as unknown as typeof fetch;
     await expect(
-      analyzeImage({ image: "x", context: makeContext() }, { fetchImpl, apiKey: TEST_KEY }),
+      analyzeImage({ images: ["x"], context: makeContext() }, { fetchImpl, apiKey: TEST_KEY }),
     ).rejects.toMatchObject({
       code: "NETWORK_ERROR",
     });
@@ -367,6 +422,7 @@ describe("mergePublicConfig", () => {
     expect(merged.appName).toBe("Test App");
     expect(merged.version).toBe("9.9.9");
     expect(merged.maxImageBytes).toBe(1_200_000);
+    expect(merged.maxImages).toBe(DEFAULT_PUBLIC_CONFIG.maxImages);
     expect(merged).not.toHaveProperty("dailyRequestLimit");
     expect(merged.targetLanguages).toHaveLength(2);
     expect(merged.image.defaultMaxDimension).toBe(1600);

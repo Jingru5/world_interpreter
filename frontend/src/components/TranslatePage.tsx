@@ -33,40 +33,47 @@ interface PickedImage {
   fileName?: string;
 }
 
-type Flow =
-  | { step: "idle" }
-  | { step: "camera" }
-  | { step: "preview"; picked: PickedImage; highDetail: boolean }
+interface PreviewDraft {
+  images: PickedImage[];
+  activeIndex: number;
+  highDetail: boolean;
+}
+
+type RunState =
   | {
       step: "analyzing";
-      picked: PickedImage;
+      picked: PickedImage[];
       highDetail: boolean;
-      imageDataUrl: string | null;
+      imageDataUrls: string[] | null;
       thumbnailDataUrl?: string;
     }
   | {
       step: "error";
-      picked: PickedImage;
+      picked: PickedImage[];
       highDetail: boolean;
-      imageDataUrl: string | null;
+      imageDataUrls: string[] | null;
       thumbnailDataUrl?: string;
       error: UserFacingError;
     };
 
-function revokePreview(picked: PickedImage): void {
+function revokePreviewUrl(url: string): void {
   try {
-    if (picked.previewUrl.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(picked.previewUrl);
+    if (url.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(url);
     }
   } catch {
     // ignore
   }
 }
 
+function revokeImages(images: PickedImage[]): void {
+  for (const image of images) revokePreviewUrl(image.previewUrl);
+}
+
 const THUMBNAIL_SIZE = 320;
 const THUMBNAIL_QUALITY = 0.72;
 
-/** Landing tab: hero → camera/upload → preview → analyzing; saved results open in ResultView. */
+/** Landing tab: hero → camera/upload (up to 4 photos) → preview → analyzing; saved results open in ResultView. */
 export function TranslatePage({
   config,
   apiKey,
@@ -76,15 +83,21 @@ export function TranslatePage({
   onAnalyzed,
   onOpenSettings,
 }: TranslatePageProps) {
-  const [flow, setFlow] = useState<Flow>({ step: "idle" });
+  const [preview, setPreview] = useState<PreviewDraft | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [run, setRun] = useState<RunState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const usage = useDailyUsage();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const runIdRef = useRef(0);
-  const flowRef = useRef<Flow>(flow);
-  flowRef.current = flow;
+  const previewRef = useRef<PreviewDraft | null>(preview);
+  const runRef = useRef<RunState | null>(run);
+  const uploadTargetRef = useRef<"new" | "add">("new");
+  previewRef.current = preview;
+  runRef.current = run;
 
-  const overlayOpen = flow.step !== "idle";
+  const overlayOpen = preview !== null || cameraOpen || run !== null;
+  const maxImages = config.maxImages;
 
   useEffect(() => {
     if (!overlayOpen) return;
@@ -98,18 +111,26 @@ export function TranslatePage({
   useEffect(() => {
     return () => {
       runIdRef.current += 1;
-      const current = flowRef.current;
-      if (current.step !== "idle" && current.step !== "camera") revokePreview(current.picked);
+      if (previewRef.current) revokeImages(previewRef.current.images);
+      const current = runRef.current;
+      if (current) revokeImages(current.picked);
     };
   }, []);
 
   const openCamera = useCallback(() => {
     setNotice(null);
-    setFlow({ step: "camera" });
+    setCameraOpen(true);
   }, []);
 
   const openUploadPicker = useCallback(() => {
     setNotice(null);
+    uploadTargetRef.current = "new";
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleAddUpload = useCallback(() => {
+    setNotice(null);
+    uploadTargetRef.current = "add";
     fileInputRef.current?.click();
   }, []);
 
@@ -117,68 +138,130 @@ export function TranslatePage({
     (event: ChangeEvent<HTMLInputElement>) => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
+      const target = uploadTargetRef.current;
+      uploadTargetRef.current = "new";
       if (!file) return;
+
       const check = validateImageFile(file, config.image.maxUploadBytes);
       if (!check.ok) {
         setNotice(check.message);
         return;
       }
-      setNotice(null);
+
       const previewUrl = URL.createObjectURL(file);
-      setFlow({
-        step: "preview",
-        picked: { blob: file, previewUrl, source: "upload", fileName: file.name },
-        highDetail: false,
-      });
+      const picked: PickedImage = {
+        blob: file,
+        previewUrl,
+        source: "upload",
+        fileName: file.name,
+      };
+      const current = previewRef.current;
+      setNotice(null);
+      if (target === "add" && current) {
+        if (current.images.length >= maxImages) {
+          revokePreviewUrl(previewUrl);
+          setNotice(`最多只能添加 ${maxImages} 张照片。`);
+          return;
+        }
+        setPreview({
+          ...current,
+          images: [...current.images, picked],
+          activeIndex: current.images.length,
+        });
+        return;
+      }
+      if (current) revokeImages(current.images);
+      setPreview({ images: [picked], activeIndex: 0, highDetail: false });
     },
-    [config.image.maxUploadBytes],
+    [config.image.maxUploadBytes, maxImages],
   );
 
-  const handleCameraCapture = useCallback((blob: Blob) => {
-    const previewUrl = URL.createObjectURL(blob);
-    setFlow({
-      step: "preview",
-      picked: { blob, previewUrl, source: "camera" },
-      highDetail: false,
-    });
-  }, []);
+  const handleCameraCapture = useCallback(
+    (blob: Blob) => {
+      const picked: PickedImage = {
+        blob,
+        previewUrl: URL.createObjectURL(blob),
+        source: "camera",
+      };
+      setNotice(null);
+      const current = previewRef.current;
+      if (current) {
+        if (current.images.length >= maxImages) {
+          revokePreviewUrl(picked.previewUrl);
+          setNotice(`最多只能添加 ${maxImages} 张照片。`);
+          setCameraOpen(false);
+          return;
+        }
+        setPreview({
+          ...current,
+          images: [...current.images, picked],
+          activeIndex: current.images.length,
+        });
+      } else {
+        setPreview({ images: [picked], activeIndex: 0, highDetail: false });
+      }
+      setCameraOpen(false);
+    },
+    [maxImages],
+  );
 
   const handleFallbackToUpload = useCallback(() => {
-    setFlow({ step: "idle" });
+    setCameraOpen(false);
+    uploadTargetRef.current = previewRef.current ? "add" : "new";
     fileInputRef.current?.click();
   }, []);
 
-  const handleCloseCamera = useCallback(() => setFlow({ step: "idle" }), []);
+  const handleCloseCamera = useCallback(() => setCameraOpen(false), []);
+
+  const handleSelectImage = useCallback((index: number) => {
+    setPreview((current) => {
+      if (!current) return current;
+      const activeIndex = Math.min(Math.max(index, 0), current.images.length - 1);
+      return { ...current, activeIndex };
+    });
+  }, []);
+
+  const handleRemoveImage = useCallback((index: number) => {
+    const current = previewRef.current;
+    if (!current || current.images.length <= 1) return;
+    const target = current.images[index];
+    if (target) revokePreviewUrl(target.previewUrl);
+    const images = current.images.filter((_, itemIndex) => itemIndex !== index);
+    let activeIndex = current.activeIndex;
+    if (index < activeIndex) activeIndex -= 1;
+    else if (index === activeIndex) activeIndex = Math.min(index, images.length - 1);
+    setPreview({ ...current, images, activeIndex });
+  }, []);
 
   const handleRetake = useCallback(() => {
-    const current = flowRef.current;
-    if (current.step === "preview") revokePreview(current.picked);
-    setFlow({ step: "idle" });
+    if (previewRef.current) revokeImages(previewRef.current.images);
+    setPreview(null);
+    setNotice(null);
   }, []);
 
   const handleToggleHighDetail = useCallback((value: boolean) => {
-    setFlow((previous) => (previous.step === "preview" ? { ...previous, highDetail: value } : previous));
+    setPreview((current) => (current ? { ...current, highDetail: value } : current));
   }, []);
 
   const cancelFlow = useCallback(() => {
     runIdRef.current += 1;
-    const current = flowRef.current;
-    if (current.step !== "idle" && current.step !== "camera") revokePreview(current.picked);
-    setFlow({ step: "idle" });
+    if (runRef.current) revokeImages(runRef.current.picked);
+    setRun(null);
+    setNotice(null);
   }, []);
 
   const analyzeOnly = useCallback(
     async (
       runId: number,
-      picked: PickedImage,
+      picked: PickedImage[],
       highDetail: boolean,
-      imageDataUrl: string,
+      imageDataUrls: string[],
       thumbnailDataUrl: string | undefined,
     ) => {
-      setFlow({ step: "analyzing", picked, highDetail, imageDataUrl, thumbnailDataUrl });
+      setRun({ step: "analyzing", picked, highDetail, imageDataUrls, thumbnailDataUrl });
       try {
         const { result } = await trackAiUsage(apiKey, () =>
-          analyzeImage({ image: imageDataUrl, context: getContext() }, { apiKey }),
+          analyzeImage({ images: imageDataUrls, context: getContext() }, { apiKey }),
         );
         if (runIdRef.current !== runId) return;
         const entry: HistoryEntry = {
@@ -187,20 +270,21 @@ export function TranslatePage({
           title: result.title,
           scene: result.scene,
           result,
-          imageDataUrl,
+          imageDataUrl: imageDataUrls[0]!,
+          ...(imageDataUrls.length > 1 ? { imageDataUrls } : {}),
           ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
         };
         runIdRef.current += 1;
-        revokePreview(picked);
-        setFlow({ step: "idle" });
+        revokeImages(picked);
+        setRun(null);
         onAnalyzed(entry);
       } catch (error) {
         if (runIdRef.current !== runId) return;
-        setFlow({
+        setRun({
           step: "error",
           picked,
           highDetail,
-          imageDataUrl,
+          imageDataUrls,
           thumbnailDataUrl,
           error: describeError(error, "analyze"),
         });
@@ -210,26 +294,31 @@ export function TranslatePage({
   );
 
   const startFlow = useCallback(
-    async (picked: PickedImage, highDetail: boolean) => {
+    async (picked: PickedImage[], highDetail: boolean) => {
       const runId = runIdRef.current + 1;
       runIdRef.current = runId;
       setNotice(null);
-      setFlow({ step: "analyzing", picked, highDetail, imageDataUrl: null });
+      setPreview(null);
+      setRun({ step: "analyzing", picked, highDetail, imageDataUrls: null });
 
-      let compressed: CompressedImage;
+      const compressed: CompressedImage[] = [];
       try {
-        compressed = await compressImage(picked.blob, {
-          policy: config.image,
-          highDetail,
-          maxBytes: config.maxImageBytes,
-        });
+        for (const image of picked) {
+          const item = await compressImage(image.blob, {
+            policy: config.image,
+            highDetail,
+            maxBytes: config.maxImageBytes,
+          });
+          if (runIdRef.current !== runId) return;
+          compressed.push(item);
+        }
       } catch {
         if (runIdRef.current !== runId) return;
-        setFlow({
+        setRun({
           step: "error",
           picked,
           highDetail,
-          imageDataUrl: null,
+          imageDataUrls: null,
           error: {
             code: "COMPRESS_FAILED",
             message: "无法读取这张图片，请换一张 JPG、PNG 或 WebP 格式的照片。",
@@ -242,33 +331,53 @@ export function TranslatePage({
 
       let thumbnailDataUrl: string | undefined;
       try {
-        thumbnailDataUrl = (await createThumbnail(compressed.blob, THUMBNAIL_SIZE, THUMBNAIL_QUALITY)).dataUrl;
+        if (compressed[0]) {
+          thumbnailDataUrl = (await createThumbnail(compressed[0].blob, THUMBNAIL_SIZE, THUMBNAIL_QUALITY)).dataUrl;
+        }
       } catch {
         thumbnailDataUrl = undefined;
       }
       if (runIdRef.current !== runId) return;
 
-      await analyzeOnly(runId, picked, highDetail, compressed.dataUrl, thumbnailDataUrl);
+      await analyzeOnly(
+        runId,
+        picked,
+        highDetail,
+        compressed.map((item) => item.dataUrl),
+        thumbnailDataUrl,
+      );
     },
     [analyzeOnly, config.image, config.maxImageBytes],
   );
 
+  const handleConfirmPreview = useCallback(() => {
+    const current = previewRef.current;
+    if (!current) return;
+    void startFlow(current.images, current.highDetail);
+  }, [startFlow]);
+
   const handleRetry = useCallback(() => {
-    const current = flowRef.current;
-    if (current.step !== "error") return;
-    if (current.imageDataUrl) {
+    const current = runRef.current;
+    if (!current || current.step !== "error") return;
+    if (current.imageDataUrls && current.imageDataUrls.length > 0) {
       const runId = runIdRef.current + 1;
       runIdRef.current = runId;
-      void analyzeOnly(runId, current.picked, current.highDetail, current.imageDataUrl, current.thumbnailDataUrl);
+      void analyzeOnly(
+        runId,
+        current.picked,
+        current.highDetail,
+        current.imageDataUrls,
+        current.thumbnailDataUrl,
+      );
     } else {
       void startFlow(current.picked, current.highDetail);
     }
   }, [analyzeOnly, startFlow]);
 
   const handleChooseAnother = useCallback(() => {
-    const current = flowRef.current;
-    if (current.step === "error") revokePreview(current.picked);
-    setFlow({ step: "idle" });
+    if (runRef.current) revokeImages(runRef.current.picked);
+    setRun(null);
+    setNotice(null);
   }, []);
 
   return (
@@ -342,7 +451,7 @@ export function TranslatePage({
         />
       </div>
 
-      {notice ? (
+      {notice && !preview ? (
         <p className={styles.notice} role="alert">
           {notice}
         </p>
@@ -374,8 +483,8 @@ export function TranslatePage({
           </p>
         ) : null}
         <p className={styles.usageHint}>
-          仅粗略统计本浏览器发起的图片分析与追问，仅供参考，不代表 Google 剩余额度；实际配额以 Google
-          AI Studio 为准，每日配额在太平洋时间午夜重置。
+          仅粗略统计本浏览器发起的图片分析、追问与沟通卡翻译，仅供参考，不代表 Google 剩余额度；实际配额以
+          Google AI Studio 为准，每日配额在太平洋时间午夜重置。
         </p>
       </section>
 
@@ -408,7 +517,7 @@ export function TranslatePage({
 
       <p className={styles.footNote}>AI 生成内容可能存在误差，重要信息请以实物说明或专业人士意见为准。</p>
 
-      {flow.step === "camera" ? (
+      {cameraOpen ? (
         <CameraCapture
           policy={config.image}
           onCapture={handleCameraCapture}
@@ -417,34 +526,41 @@ export function TranslatePage({
         />
       ) : null}
 
-      {flow.step === "preview" ? (
+      {preview && !cameraOpen && !run ? (
         <PreviewSheet
-          previewUrl={flow.picked.previewUrl}
-          source={flow.picked.source}
-          fileName={flow.picked.fileName}
-          highDetail={flow.highDetail}
+          images={preview.images}
+          activeIndex={preview.activeIndex}
+          highDetail={preview.highDetail}
           policy={config.image}
+          maxImages={maxImages}
+          notice={notice}
+          onSelectImage={handleSelectImage}
+          onRemoveImage={handleRemoveImage}
+          onAddCamera={openCamera}
+          onAddUpload={handleAddUpload}
           onToggleHighDetail={handleToggleHighDetail}
           onRetake={handleRetake}
-          onConfirm={() => void startFlow(flow.picked, flow.highDetail)}
+          onConfirm={handleConfirmPreview}
           onClose={handleRetake}
         />
       ) : null}
 
-      {flow.step === "analyzing" ? (
+      {run?.step === "analyzing" ? (
         <AnalyzingView
-          imageSrc={flow.imageDataUrl ?? flow.picked.previewUrl}
-          phase={flow.imageDataUrl ? "analyzing" : "preparing"}
+          imageSrc={run.imageDataUrls?.[0] ?? run.picked[0]?.previewUrl ?? ""}
+          imageCount={run.picked.length}
+          phase={run.imageDataUrls ? "analyzing" : "preparing"}
           onCancel={cancelFlow}
           onChooseAnother={cancelFlow}
         />
       ) : null}
 
-      {flow.step === "error" ? (
+      {run?.step === "error" ? (
         <AnalyzingView
-          imageSrc={flow.imageDataUrl ?? flow.picked.previewUrl}
+          imageSrc={run.imageDataUrls?.[0] ?? run.picked[0]?.previewUrl ?? ""}
+          imageCount={run.picked.length}
           phase="error"
-          error={flow.error}
+          error={run.error}
           onRetry={handleRetry}
           onChooseAnother={handleChooseAnother}
           onOpenSettings={onOpenSettings}

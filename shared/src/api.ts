@@ -1,4 +1,4 @@
-import type { AnalysisResult, FollowupResult } from "./analysis";
+import type { AnalysisResult, FollowupResult, StaffMessageResult } from "./analysis";
 import type { UserContext } from "./context";
 
 export const API_ERROR_CODES = [
@@ -46,15 +46,23 @@ export interface ApiFailure {
 export type ApiResponse<T> = ApiSuccess<T> | ApiFailure;
 
 export interface AnalyzeRequest {
-  /** Image as a data URL: data:image/jpeg;base64,... */
-  image: string;
+  /** Images as data URLs (data:image/jpeg;base64,...), in the order photographed/selected. */
+  images: string[];
   context: UserContext;
 }
 
 export interface FollowupRequest {
-  image: string;
+  /** All images that belong to the saved analysis (same order as the original request). */
+  images: string[];
   previousResult: AnalysisResult;
   question: string;
+  context: UserContext;
+}
+
+export interface StaffMessageRequest {
+  previousResult: AnalysisResult;
+  /** Short message written in the user's target language (Chinese). */
+  message: string;
   context: UserContext;
 }
 
@@ -89,6 +97,7 @@ export interface PublicConfig {
   targetLanguages: LanguageOption[];
   defaultTargetLanguage: string;
   maxImageBytes: number;
+  maxImages: number;
   maxQuestionLength: number;
   image: ImagePolicy;
   aiDisclosure: string;
@@ -96,3 +105,4 @@ export interface PublicConfig {
 
 export type AnalyzeResponse = ApiResponse<AnalysisResult>;
 export type FollowupResponse = ApiResponse<FollowupResult>;
+export type StaffMessageResponse = ApiResponse<StaffMessageResult>;

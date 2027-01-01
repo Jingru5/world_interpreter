@@ -94,6 +94,8 @@ export const SAMPLE_AI_ANALYSIS = {
   subtitle: "豚骨ラーメン",
   originalText: "豚骨ラーメン\n餃子",
   translation: "豚骨拉面\n饺子",
+  bottomLine: "这是一碗猪骨汤拉面，汤底浓郁，趁热吃最好。",
+  keyPoints: ["汤底由猪骨熬制，含猪肉成分。", "趁热先喝汤再吃面。"],
   summary: "这是一碗日式豚骨拉面，汤底浓郁，面条偏细。",
   sections: [
     { heading: "菜品解读", content: "• 豚骨拉面：福冈博多风格，猪骨长时间熬煮。\n• 口味：咸鲜浓郁。" },
@@ -101,8 +103,23 @@ export const SAMPLE_AI_ANALYSIS = {
   ],
   warnings: null,
   followUpSuggestions: ["这道菜辣吗？", "里面有猪肉吗？"],
+  staffCard: {
+    languageCode: "ja-JP",
+    languageName: "日语",
+    greeting: "すみません、翻訳アプリを使っています。少しお手伝いいただけますか？",
+    phrases: [
+      { label: "问是否含猪肉", text: "この料理に豚肉は入っていますか？" },
+      { label: "问推荐菜", text: "おすすめのメニューは何ですか？" },
+    ],
+  },
   language: "zh-CN",
   unableToIdentify: false,
+};
+
+export const SAMPLE_AI_STAFF_MESSAGE = {
+  languageCode: "ja-JP",
+  languageName: "日语",
+  text: "ピーナッツアレルギーがあります。この料理にピーナッツは入っていますか？",
 };
 
 export const SAMPLE_AI_FOLLOWUP = {
@@ -202,14 +219,23 @@ export function postJsonRequest(
 }
 
 export function makeAnalyzeBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { image: VALID_JPEG_DATA_URL, context: makeContext(), ...overrides };
+  return { images: [VALID_JPEG_DATA_URL], context: makeContext(), ...overrides };
 }
 
 export function makeFollowupBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    image: VALID_JPEG_DATA_URL,
+    images: [VALID_JPEG_DATA_URL],
     previousResult: SAMPLE_ANALYSIS_RESULT,
     question: "这道菜辣吗？",
+    context: makeContext(),
+    ...overrides,
+  };
+}
+
+export function makeStaffMessageBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    previousResult: SAMPLE_ANALYSIS_RESULT,
+    message: "我对花生过敏，请确认这道菜不含花生。",
     context: makeContext(),
     ...overrides,
   };

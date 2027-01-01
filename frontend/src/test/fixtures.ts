@@ -11,6 +11,8 @@ export function makeAnalysisResult(overrides: Partial<AnalysisResult> = {}): Ana
     subtitle: "一碗浓郁的猪骨汤拉面",
     originalText: "豚骨ラーメン",
     translation: "豚骨拉面",
+    bottomLine: "这是一碗猪骨汤拉面，汤底浓郁，建议趁热吃。",
+    keyPoints: ["汤底由猪骨熬制，含猪肉成分。", "趁热先喝汤，可按喜好加面。"],
     summary: "这是一碗日式豚骨拉面，汤底由猪骨长时间熬制。",
     sections: [
       { heading: "这是什么", content: "日式豚骨拉面，常见于日本拉面店。" },
@@ -18,6 +20,15 @@ export function makeAnalysisResult(overrides: Partial<AnalysisResult> = {}): Ana
     ],
     warnings: ["含有猪肉成分，请确认饮食禁忌。"],
     followUpSuggestions: ["汤底是怎么做的？", "含有哪些过敏原？"],
+    staffCard: {
+      languageCode: "ja-JP",
+      languageName: "日语",
+      greeting: "すみません、翻訳アプリを使っています。少しお手伝いいただけますか？",
+      phrases: [
+        { label: "问是否含猪肉", text: "この料理に豚肉は入っていますか？" },
+        { label: "问推荐菜", text: "おすすめのメニューは何ですか？" },
+      ],
+    },
     language: "zh-CN",
     ...overrides,
   };

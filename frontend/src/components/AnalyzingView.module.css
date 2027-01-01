@@ -151,6 +151,12 @@
   letter-spacing: 0.02em;
 }
 
+.imageCount {
+  margin-top: 7px;
+  font-size: 13px;
+  color: rgba(245, 241, 232, 0.72);
+}
+
 .dots {
   display: flex;
   justify-content: center;

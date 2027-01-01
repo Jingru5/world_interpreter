@@ -15,6 +15,8 @@ export const geminiAnalysisResponseSchema = {
     subtitle: { type: "STRING", nullable: true },
     originalText: { type: "STRING", nullable: true },
     translation: { type: "STRING", nullable: true },
+    bottomLine: { type: "STRING", nullable: true },
+    keyPoints: { type: "ARRAY", items: { type: "STRING" }, nullable: true },
     summary: { type: "STRING" },
     sections: {
       type: "ARRAY",
@@ -30,6 +32,29 @@ export const geminiAnalysisResponseSchema = {
     },
     warnings: { type: "ARRAY", items: { type: "STRING" }, nullable: true },
     followUpSuggestions: { type: "ARRAY", items: { type: "STRING" }, nullable: true },
+    staffCard: {
+      type: "OBJECT",
+      nullable: true,
+      properties: {
+        languageCode: { type: "STRING" },
+        languageName: { type: "STRING" },
+        greeting: { type: "STRING" },
+        phrases: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              label: { type: "STRING" },
+              text: { type: "STRING" },
+            },
+            required: ["label", "text"],
+            propertyOrdering: ["label", "text"],
+          },
+        },
+      },
+      required: ["languageCode", "languageName", "greeting", "phrases"],
+      propertyOrdering: ["languageCode", "languageName", "greeting", "phrases"],
+    },
     language: { type: "STRING" },
     unableToIdentify: { type: "BOOLEAN" },
   },
@@ -42,10 +67,13 @@ export const geminiAnalysisResponseSchema = {
     "subtitle",
     "originalText",
     "translation",
+    "bottomLine",
+    "keyPoints",
     "summary",
     "sections",
     "warnings",
     "followUpSuggestions",
+    "staffCard",
     "language",
     "unableToIdentify",
   ],
@@ -58,10 +86,13 @@ export const geminiAnalysisResponseSchema = {
     "subtitle",
     "originalText",
     "translation",
+    "bottomLine",
+    "keyPoints",
     "summary",
     "sections",
     "warnings",
     "followUpSuggestions",
+    "staffCard",
     "language",
     "unableToIdentify",
   ],
@@ -77,4 +108,15 @@ export const geminiFollowupResponseSchema = {
   },
   required: ["answer", "followUpSuggestions", "warnings", "language"],
   propertyOrdering: ["answer", "followUpSuggestions", "warnings", "language"],
+} as const;
+
+export const geminiStaffMessageResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    languageCode: { type: "STRING" },
+    languageName: { type: "STRING" },
+    text: { type: "STRING" },
+  },
+  required: ["languageCode", "languageName", "text"],
+  propertyOrdering: ["languageCode", "languageName", "text"],
 } as const;

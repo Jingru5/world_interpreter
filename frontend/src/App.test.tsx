@@ -185,10 +185,10 @@ describe("App history and result overlay", () => {
     const analyzeCall = fetchSpy.mock.calls.find(([url]) => String(url).endsWith("/api/analyze"));
     expect(analyzeCall).toBeDefined();
     const body = JSON.parse(String(analyzeCall?.[1]?.body)) as {
-      image: string;
+      images: string[];
       context: { targetLanguage: string; location: Record<string, unknown> };
     };
-    expect(body.image).toBe(COMPRESSED_URL);
+    expect(body.images).toEqual([COMPRESSED_URL]);
     expect(body.context.targetLanguage).toBe("zh-CN");
     expect(JSON.stringify(body.context.location)).not.toMatch(/latitude|longitude/);
     const analyzeHeaders = (analyzeCall?.[1]?.headers ?? {}) as Record<string, string>;

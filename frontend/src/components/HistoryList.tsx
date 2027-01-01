@@ -1,5 +1,5 @@
 import { formatRelativeTime, sceneEmoji, sceneLabel } from "../lib/format";
-import type { HistoryEntry } from "../lib/history";
+import { entryImages, type HistoryEntry } from "../lib/history";
 import { ChevronRightIcon } from "./Icons";
 import styles from "./HistoryList.module.css";
 
@@ -28,6 +28,12 @@ export function HistoryList({ entries, onSelect }: HistoryListProps) {
                 <span>
                   {sceneEmoji(entry.scene)} {sceneLabel(entry.scene)}
                 </span>
+                {entryImages(entry).length > 1 ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{entryImages(entry).length} 张</span>
+                  </>
+                ) : null}
                 <span aria-hidden="true">·</span>
                 <span>{formatRelativeTime(entry.createdAt)}</span>
               </span>

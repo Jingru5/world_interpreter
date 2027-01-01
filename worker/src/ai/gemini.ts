@@ -1,13 +1,20 @@
-import type { AnalysisResult, FollowupResult } from "@look-understand/shared";
+import type { AnalysisResult, FollowupResult, StaffMessageResult } from "@look-understand/shared";
 import { DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_GEMINI_BASE_URL } from "../config";
 import { buildAnalyzePrompt } from "../prompts/analyze";
 import { buildFollowupPrompt } from "../prompts/followup";
-import { ANALYZE_SYSTEM_PROMPT, FOLLOWUP_SYSTEM_PROMPT } from "../prompts/system";
+import { buildStaffMessagePrompt } from "../prompts/staffMessage";
+import {
+  ANALYZE_SYSTEM_PROMPT,
+  FOLLOWUP_SYSTEM_PROMPT,
+  STAFF_MESSAGE_SYSTEM_PROMPT,
+} from "../prompts/system";
 import {
   aiAnalysisSchema,
   aiFollowupResultSchema,
+  aiStaffMessageSchema,
   toAnalysisResult,
   toFollowupResult,
+  toStaffMessageResult,
 } from "../schemas/analysis";
 import { parseImageDataUrl } from "../utils/image";
 import { VisionProviderError } from "./errors";
@@ -18,11 +25,15 @@ import {
   redactSecret,
   type GeminiErrorInfo,
 } from "./geminiHttp";
-import { geminiAnalysisResponseSchema, geminiFollowupResponseSchema } from "./responseSchemas";
-import type { AnalyzeInput, FollowupInput, VisionProvider } from "./VisionProvider";
+import {
+  geminiAnalysisResponseSchema,
+  geminiFollowupResponseSchema,
+  geminiStaffMessageResponseSchema,
+} from "./responseSchemas";
+import type { AnalyzeInput, FollowupInput, StaffMessageInput, VisionProvider } from "./VisionProvider";
 
 export interface GeminiUsage {
-  kind: "analyze" | "followup";
+  kind: "analyze" | "followup" | "staff";
   model: string;
   promptTokens: number;
   candidateTokens: number;
@@ -90,11 +101,16 @@ interface GeminiResponse {
 }
 
 interface GenerateRequest {
-  kind: "analyze" | "followup";
-  imageDataUrl: string;
+  kind: "analyze" | "followup" | "staff";
+  imageDataUrls: string[];
   systemInstruction: string;
   prompt: string;
   responseSchema: unknown;
+}
+
+interface ParsedImageInput {
+  mimeType: string;
+  base64: string;
 }
 
 const BLOCKED_FINISH_REASONS = new Set([
@@ -241,7 +257,7 @@ export class GeminiVisionProvider implements VisionProvider {
     const { raw } = await this.generateJson(
       {
         kind: "analyze",
-        imageDataUrl: input.image,
+        imageDataUrls: input.images,
         systemInstruction: ANALYZE_SYSTEM_PROMPT,
         prompt: buildAnalyzePrompt(input.context),
         responseSchema: geminiAnalysisResponseSchema,
@@ -265,7 +281,7 @@ export class GeminiVisionProvider implements VisionProvider {
     const { raw } = await this.generateJson(
       {
         kind: "followup",
-        imageDataUrl: input.image,
+        imageDataUrls: input.images,
         systemInstruction: FOLLOWUP_SYSTEM_PROMPT,
         prompt: buildFollowupPrompt({
           context: input.context,
@@ -286,8 +302,36 @@ export class GeminiVisionProvider implements VisionProvider {
     return toFollowupResult(parsed.data, input.context.targetLanguage);
   }
 
+  async staffMessage(input: StaffMessageInput): Promise<StaffMessageResult> {
+    const { raw } = await this.generateJson(
+      {
+        kind: "staff",
+        imageDataUrls: [],
+        systemInstruction: STAFF_MESSAGE_SYSTEM_PROMPT,
+        prompt: buildStaffMessagePrompt({
+          context: input.context,
+          previousResult: input.previousResult,
+          message: input.message,
+        }),
+        responseSchema: geminiStaffMessageResponseSchema,
+      },
+      this.followupPrimaryTimeoutMs,
+    );
+
+    const parsed = aiStaffMessageSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+        upstreamDetail: `Staff message schema mismatch: ${summarizeIssues(parsed.error)}`,
+      });
+    }
+    return toStaffMessageResult(parsed.data);
+  }
+
   /** Visible for tests: builds the JSON request body sent to Gemini. */
-  buildRequestBody(request: Omit<GenerateRequest, "imageDataUrl">, image: { mimeType: string; base64: string }): Record<string, unknown> {
+  buildRequestBody(
+    request: Omit<GenerateRequest, "imageDataUrls">,
+    images: ParsedImageInput[],
+  ): Record<string, unknown> {
     const generationConfig: Record<string, unknown> = {
       responseMimeType: "application/json",
       responseSchema: request.responseSchema,
@@ -295,15 +339,16 @@ export class GeminiVisionProvider implements VisionProvider {
     if (this.thinkingLevel) {
       generationConfig.thinkingConfig = { thinkingLevel: this.thinkingLevel };
     }
+    const parts: Array<Record<string, unknown>> = images.map((image) => ({
+      inlineData: { mimeType: image.mimeType, data: image.base64 },
+    }));
+    parts.push({ text: request.prompt });
     return {
       systemInstruction: { parts: [{ text: request.systemInstruction }] },
       contents: [
         {
           role: "user",
-          parts: [
-            { inlineData: { mimeType: image.mimeType, data: image.base64 } },
-            { text: request.prompt },
-          ],
+          parts,
         },
       ],
       generationConfig,
@@ -314,10 +359,19 @@ export class GeminiVisionProvider implements VisionProvider {
     request: GenerateRequest,
     primaryTimeoutMs: number,
   ): Promise<{ raw: unknown }> {
-    const image = parseImageDataUrl(request.imageDataUrl);
-    if (!image) {
+    const images: ParsedImageInput[] = [];
+    for (const dataUrl of request.imageDataUrls) {
+      const image = parseImageDataUrl(dataUrl);
+      if (!image) {
+        throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.badImage, {
+          upstreamDetail: "Provider received an invalid image data URL",
+        });
+      }
+      images.push({ mimeType: image.mimeType, base64: image.base64 });
+    }
+    if (request.kind !== "staff" && images.length === 0) {
       throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.badImage, {
-        upstreamDetail: "Provider received an invalid image data URL",
+        upstreamDetail: "Provider received no images",
       });
     }
 
@@ -346,7 +400,7 @@ export class GeminiVisionProvider implements VisionProvider {
         const raw = await this.callModel({
           model,
           request,
-          image: { mimeType: image.mimeType, base64: image.base64 },
+          images,
           maxAttempts: isFallback ? 1 : this.maxAttempts,
           deadline: modelDeadline,
           startedAt,
@@ -409,19 +463,17 @@ export class GeminiVisionProvider implements VisionProvider {
   private async callModel(options: {
     model: string;
     request: GenerateRequest;
-    image: { mimeType: string; base64: string };
+    images: ParsedImageInput[];
     maxAttempts: number;
     deadline: number;
     startedAt: number;
   }): Promise<unknown> {
-    const { model, request, image, maxAttempts, deadline, startedAt } = options;
+    const { model, request, images, maxAttempts, deadline, startedAt } = options;
     const url = `${this.baseUrl}/v1beta/models/${model
       .split("/")
       .map(encodeURIComponent)
       .join("/")}:generateContent`;
-    const body = JSON.stringify(
-      this.buildRequestBody(request, { mimeType: image.mimeType, base64: image.base64 }),
-    );
+    const body = JSON.stringify(this.buildRequestBody(request, images));
 
     let lastError: VisionProviderError | undefined;
 

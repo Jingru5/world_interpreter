@@ -7,9 +7,20 @@ export interface HistoryEntry {
   title: string;
   scene: SceneType;
   result: AnalysisResult;
-  /** Compressed image (JPEG data URL) — kept so follow-up questions can reuse it. */
+  /** First compressed image (JPEG data URL) — kept so follow-up questions can reuse it. */
   imageDataUrl: string;
+  /** All compressed images (JPEG data URLs) when more than one photo was analyzed. */
+  imageDataUrls?: string[];
   thumbnailDataUrl?: string;
+}
+
+/** Returns every saved image for an entry, tolerating older single-image history entries. */
+export function entryImages(entry: Pick<HistoryEntry, "imageDataUrl" | "imageDataUrls">): string[] {
+  if (Array.isArray(entry.imageDataUrls)) {
+    const cleaned = entry.imageDataUrls.filter((url) => typeof url === "string" && url.length > 0);
+    if (cleaned.length > 0) return cleaned;
+  }
+  return entry.imageDataUrl ? [entry.imageDataUrl] : [];
 }
 
 export const HISTORY_DB_NAME = "look-understand";

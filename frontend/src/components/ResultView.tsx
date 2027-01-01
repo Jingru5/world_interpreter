@@ -1,13 +1,14 @@
 import type { EvidenceLevel, PublicConfig, UserContext } from "@look-understand/shared";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { askFollowup } from "../lib/api";
 import { describeError } from "../lib/errors";
 import { createId, cx, sceneEmoji, sceneLabel } from "../lib/format";
-import type { HistoryEntry } from "../lib/history";
+import { entryImages, type HistoryEntry } from "../lib/history";
 import type { ResponseFontSize } from "../lib/settings";
 import { trackAiUsage } from "../lib/usage";
 import { BackIcon, CheckIcon, InfoIcon, SendIcon, SparkIcon, WarningIcon } from "./Icons";
 import { ListenButton } from "./ListenButton";
+import { StaffCard } from "./StaffCard";
 import styles from "./ResultView.module.css";
 
 export interface ResultViewProps {
@@ -40,30 +41,33 @@ const EVIDENCE_META: Record<EvidenceLevel, { label: string; tone: "good" | "warn
 };
 
 /**
- * Full-screen result renderer. Everything except the fixed chrome (image, badges, sections, warnings,
- * follow-up chips) is rendered dynamically from the structured AnalysisResult — no per-scene templates.
+ * Full-screen result renderer. Shows the one-sentence conclusion and key actions first in
+ * large type, then image/text/details/follow-ups. Everything is rendered dynamically from
+ * the structured AnalysisResult — no per-scene templates.
  */
 export function ResultView({ entry, config, apiKey, fontSize, getContext, onClose, onOpenSettings }: ResultViewProps) {
-  const { result, imageDataUrl } = entry;
+  const { result } = entry;
+  const images = useMemo(() => entryImages(entry), [entry]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>(result.followUpSuggestions ?? []);
+  const [staffCardOpen, setStaffCardOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !staffCardOpen) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, staffCardOpen]);
 
   useEffect(() => {
     // Only follow the thread once the user has asked something; on open, show the result from the top.
@@ -78,7 +82,7 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
         const { answer } = await trackAiUsage(apiKey, () =>
           askFollowup(
             {
-              image: imageDataUrl,
+              images,
               previousResult: result,
               question,
               context: getContext(),
@@ -123,7 +127,7 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
         setSending(false);
       }
     },
-    [apiKey, getContext, imageDataUrl, result],
+    [apiKey, getContext, images, result],
   );
 
   const submitQuestion = useCallback(
@@ -162,6 +166,7 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
   const evidence = EVIDENCE_META[result.evidenceLevel];
   const languageLabel = config.targetLanguages.find((language) => language.code === result.language)?.label;
   const canSend = !sending && input.trim().length > 0;
+  const bottomLine = result.bottomLine || result.summary;
 
   return (
     <div
@@ -182,15 +187,16 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
 
       <div className={styles.scroll}>
         <div className={styles.content}>
-          <figure className={styles.imageCard}>
-            <img src={imageDataUrl} alt={result.title} className={styles.image} />
-            <figcaption className={styles.sceneBadge}>
-              <span aria-hidden="true">{sceneEmoji(result.scene)}</span>
-              {sceneLabel(result.scene)}
-            </figcaption>
-          </figure>
+          <header className={styles.heading}>
+            <h1 className={styles.title}>{result.title}</h1>
+            {result.subtitle ? <p className={styles.subtitle}>{result.subtitle}</p> : null}
+          </header>
 
           <div className={styles.metaRow}>
+            <span className={styles.sceneTag}>
+              <span aria-hidden="true">{sceneEmoji(result.scene)}</span>
+              {sceneLabel(result.scene)}
+            </span>
             <span className={cx(styles.evidence, styles[evidence.tone])}>
               {evidence.tone === "good" ? (
                 <CheckIcon width={14} height={14} />
@@ -214,10 +220,60 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
             </aside>
           ) : null}
 
-          <header className={styles.heading}>
-            <h1 className={styles.title}>{result.title}</h1>
-            {result.subtitle ? <p className={styles.subtitle}>{result.subtitle}</p> : null}
-          </header>
+          <section className={styles.conclusionCard} aria-label="先看结论">
+            <p className={styles.conclusionEyebrow}>先看结论</p>
+            <p className={styles.bottomLine}>{bottomLine}</p>
+            {result.keyPoints && result.keyPoints.length > 0 ? (
+              <ul className={styles.keyPoints} aria-label="关键要点">
+                {result.keyPoints.map((point, index) => (
+                  <li key={`${index}-${point}`}>{point}</li>
+                ))}
+              </ul>
+            ) : null}
+            <div className={styles.quickActions}>
+              <ListenButton result={result} />
+              {result.staffCard ? (
+                <button
+                  type="button"
+                  className={styles.staffOpenButton}
+                  onClick={() => setStaffCardOpen(true)}
+                >
+                  <SparkIcon width={18} height={18} />
+                  <span>给店员/医生看（{result.staffCard.languageName}）</span>
+                </button>
+              ) : null}
+            </div>
+          </section>
+
+          {result.warnings && result.warnings.length > 0 ? (
+            <aside className={styles.warnings} aria-label="注意事项">
+              <div className={styles.warningsHead}>
+                <WarningIcon width={18} height={18} />
+                <h2>注意事项</h2>
+              </div>
+              <ul>
+                {result.warnings.map((warning, index) => (
+                  <li key={`${index}-${warning}`}>{warning}</li>
+                ))}
+              </ul>
+            </aside>
+          ) : null}
+
+          <details className={styles.mediaDetails}>
+            <summary className={styles.mediaSummary}>
+              查看原图{images.length > 1 ? `（${images.length} 张）` : ""}
+            </summary>
+            <div className={styles.mediaGrid}>
+              {images.map((src, index) => (
+                <img
+                  key={`${index}-${src.slice(-16)}`}
+                  src={src}
+                  alt={index === 0 ? result.title : `${result.title} 第 ${index + 1} 张`}
+                  className={styles.mediaImage}
+                />
+              ))}
+            </div>
+          </details>
 
           {result.detectedObjects.length > 0 ? (
             <ul className={styles.objects} aria-label="画面中识别到的对象">
@@ -242,39 +298,25 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
             </section>
           ) : null}
 
-          <p className={styles.summary}>{result.summary}</p>
-
-          <ListenButton result={result} />
-
-          {result.sections.length > 0 ? (
-            <div className={styles.sections}>
-              {result.sections.map((section, index) => (
-                <section className={styles.sectionCard} key={`${index}-${section.heading}`}>
-                  <span className={styles.sectionNumber} aria-hidden="true">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <div className={styles.sectionBody}>
-                    <h2 className={styles.sectionHeading}>{section.heading}</h2>
-                    <p className={styles.sectionContent}>{section.content}</p>
-                  </div>
-                </section>
-              ))}
-            </div>
-          ) : null}
-
-          {result.warnings && result.warnings.length > 0 ? (
-            <aside className={styles.warnings} aria-label="注意事项">
-              <div className={styles.warningsHead}>
-                <WarningIcon width={18} height={18} />
-                <h2>注意事项</h2>
-              </div>
-              <ul>
-                {result.warnings.map((warning, index) => (
-                  <li key={`${index}-${warning}`}>{warning}</li>
+          <section className={styles.detailsSection} aria-label="详细说明">
+            <h2 className={styles.detailsHeading}>详细说明</h2>
+            <p className={styles.summary}>{result.summary}</p>
+            {result.sections.length > 0 ? (
+              <div className={styles.sections}>
+                {result.sections.map((section, index) => (
+                  <section className={styles.sectionCard} key={`${index}-${section.heading}`}>
+                    <span className={styles.sectionNumber} aria-hidden="true">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <div className={styles.sectionBody}>
+                      <h2 className={styles.sectionHeading}>{section.heading}</h2>
+                      <p className={styles.sectionContent}>{section.content}</p>
+                    </div>
+                  </section>
                 ))}
-              </ul>
-            </aside>
-          ) : null}
+              </div>
+            ) : null}
+          </section>
 
           <section className={styles.followUp} aria-labelledby="followup-heading">
             <div className={styles.followUpHead}>
@@ -394,6 +436,16 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
           </button>
         </div>
       </form>
+
+      {staffCardOpen && result.staffCard ? (
+        <StaffCard
+          result={result}
+          apiKey={apiKey}
+          getContext={getContext}
+          maxQuestionLength={config.maxQuestionLength}
+          onClose={() => setStaffCardOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

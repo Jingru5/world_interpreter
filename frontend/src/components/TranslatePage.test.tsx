@@ -195,7 +195,7 @@ describe("TranslatePage landing", () => {
 
     const card = screen.getByRole("region", { name: "今日 AI 用量 · 本机估算" });
     expect(within(card).getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 3 次");
-    expect(within(card).getByText(/仅粗略统计本浏览器发起的图片分析与追问/)).toBeInTheDocument();
+    expect(within(card).getByText(/仅粗略统计本浏览器发起的图片分析、追问与沟通卡翻译/)).toBeInTheDocument();
     expect(within(card).getByText(/仅供参考，不代表 Google 剩余额度/)).toBeInTheDocument();
     expect(within(card).getByText(/实际配额以 Google AI Studio 为准/)).toBeInTheDocument();
     expect(within(card).getByText(/太平洋时间午夜重置/)).toBeInTheDocument();
@@ -273,6 +273,91 @@ describe("TranslatePage upload validation and preview", () => {
   });
 });
 
+describe("TranslatePage multi-image flow", () => {
+  it("adds a second photo from the album, switches previews, and analyzes both in order", async () => {
+    const user = userEvent.setup();
+    const result = makeAnalysisResult();
+    analyzeMock.mockResolvedValue({ result, meta: { requestId: "req-multi" } });
+    const firstCompressed: CompressedImage = { ...compressedFixture, dataUrl: "data:image/jpeg;base64,ONE" };
+    const secondCompressed: CompressedImage = { ...compressedFixture, dataUrl: "data:image/jpeg;base64,TWO" };
+    compressMock.mockReset();
+    compressMock.mockResolvedValueOnce(firstCompressed).mockResolvedValueOnce(secondCompressed);
+    const { onAnalyzed } = renderPage();
+
+    await uploadFile(user, imageFile("front.jpg", "image/jpeg", "front-bytes"));
+    const dialog = await screen.findByRole("dialog", { name: "确认图片" });
+    expect(within(dialog).getByRole("button", { name: "继续拍照" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "从相册添加" })).toBeInTheDocument();
+    expect(within(dialog).getByText("front.jpg · 标准模式")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "从相册添加" }));
+    await uploadFile(user, imageFile("back.jpg", "image/jpeg", "back-bytes"));
+
+    expect(within(dialog).getByText("第 2 / 2 张 · back.jpg · 标准模式")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "查看第 1 张" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "查看第 2 张" })).toHaveAttribute("aria-current", "true");
+
+    await user.click(within(dialog).getByRole("button", { name: "查看第 1 张" }));
+    expect(within(dialog).getByText("第 1 / 2 张 · front.jpg · 标准模式")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "开始分析（2 张）" }));
+
+    await waitFor(() => expect(onAnalyzed).toHaveBeenCalledTimes(1));
+    expect(compressMock).toHaveBeenCalledTimes(2);
+    expect((compressMock.mock.calls[0]?.[0] as File).name).toBe("front.jpg");
+    expect((compressMock.mock.calls[1]?.[0] as File).name).toBe("back.jpg");
+    expect(thumbnailMock).toHaveBeenCalledTimes(1);
+    expect(thumbnailMock).toHaveBeenCalledWith(firstCompressed.blob, 320, 0.72);
+    expect(analyzeMock).toHaveBeenCalledWith(
+      {
+        images: ["data:image/jpeg;base64,ONE", "data:image/jpeg;base64,TWO"],
+        context: makeContext(),
+      },
+      { apiKey: TEST_KEY },
+    );
+    const entry = onAnalyzed.mock.calls[0]?.[0] as HistoryEntry;
+    expect(entry.imageDataUrl).toBe("data:image/jpeg;base64,ONE");
+    expect(entry.imageDataUrls).toEqual(["data:image/jpeg;base64,ONE", "data:image/jpeg;base64,TWO"]);
+    expect(entry.thumbnailDataUrl).toBe(THUMB_URL);
+  });
+
+  it("enforces the configured photo limit and lets the user delete the active photo", async () => {
+    const user = userEvent.setup();
+    renderPage({ config: { maxImages: 2 } });
+
+    await uploadFile(user, imageFile("one.jpg"));
+    const dialog = await screen.findByRole("dialog", { name: "确认图片" });
+    await user.click(within(dialog).getByRole("button", { name: "从相册添加" }));
+    await uploadFile(user, imageFile("two.jpg"));
+
+    expect(within(dialog).getByText("已达到最多 2 张照片")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "继续拍照" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "从相册添加" })).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "删除这张照片" }));
+    expect(within(dialog).getByText("one.jpg · 标准模式")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "开始分析" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "继续拍照" })).toBeInTheDocument();
+  });
+
+  it("opens the camera to add another photo and returns to the preview on close", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await uploadFile(user, imageFile("front.jpg"));
+    const preview = await screen.findByRole("dialog", { name: "确认图片" });
+    await user.click(within(preview).getByRole("button", { name: "继续拍照" }));
+
+    expect(screen.getByRole("dialog", { name: "拍照" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "确认图片" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "返回" }));
+
+    const restored = await screen.findByRole("dialog", { name: "确认图片" });
+    expect(within(restored).getByText("front.jpg · 标准模式")).toBeInTheDocument();
+    expect(analyzeMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("TranslatePage analysis flow", () => {
   it("runs upload → preview → analyzing → onAnalyzed in high-detail mode", async () => {
     const user = userEvent.setup();
@@ -308,7 +393,7 @@ describe("TranslatePage analysis flow", () => {
     await waitFor(() => expect(analyzeMock).toHaveBeenCalledTimes(1));
     expect(thumbnailMock).toHaveBeenCalledWith(compressedFixture.blob, 320, 0.72);
     expect(analyzeMock).toHaveBeenCalledWith(
-      { image: COMPRESSED_URL, context: makeContext() },
+      { images: [COMPRESSED_URL], context: makeContext() },
       { apiKey: TEST_KEY },
     );
     expect(getContext).toHaveBeenCalled();
@@ -439,7 +524,7 @@ describe("TranslatePage error handling", () => {
     expect(compressMock).toHaveBeenCalledTimes(1);
     expect(thumbnailMock).toHaveBeenCalledTimes(1);
     expect(analyzeMock).toHaveBeenLastCalledWith(
-      { image: COMPRESSED_URL, context: makeContext() },
+      { images: [COMPRESSED_URL], context: makeContext() },
       { apiKey: TEST_KEY },
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -494,7 +579,7 @@ describe("TranslatePage error handling", () => {
 
     const failure = await screen.findByRole("dialog", { name: "分析失败" });
     expect(analyzeMock).toHaveBeenCalledWith(
-      { image: COMPRESSED_URL, context: makeContext() },
+      { images: [COMPRESSED_URL], context: makeContext() },
       { apiKey: "" },
     );
     expect(within(failure).getByRole("heading", { name: "需要设置 AI 密钥" })).toBeInTheDocument();

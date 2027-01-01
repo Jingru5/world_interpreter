@@ -2,18 +2,24 @@ import { describe, expect, it } from "vitest";
 import {
   aiAnalysisSchema,
   aiFollowupResultSchema,
+  aiStaffMessageSchema,
   analysisResultSchema,
   toAnalysisResult,
+  toStaffMessageResult,
 } from "../src/schemas/analysis";
 import { userContextSchema } from "../src/schemas/context";
-import { analyzeRequestSchema, followupRequestSchema } from "../src/schemas/request";
+import { analyzeRequestSchema, followupRequestSchema, staffMessageRequestSchema } from "../src/schemas/request";
 import {
   SAMPLE_AI_ANALYSIS,
   SAMPLE_AI_FOLLOWUP,
+  SAMPLE_AI_STAFF_MESSAGE,
   SAMPLE_ANALYSIS_RESULT,
+  VALID_JPEG_DATA_URL,
+  VALID_PNG_DATA_URL,
   makeAnalyzeBody,
   makeContext,
   makeFollowupBody,
+  makeStaffMessageBody,
 } from "./helpers";
 
 describe("aiAnalysisSchema", () => {
@@ -31,6 +37,55 @@ describe("aiAnalysisSchema", () => {
     expect(result.warnings).toBeUndefined();
     expect(result.subtitle).toBe("豚骨ラーメン");
     expect(result.sceneConfidence).toBe(0.92);
+    expect(result.bottomLine).toBe("这是一碗猪骨汤拉面，汤底浓郁，趁热吃最好。");
+    expect(result.keyPoints).toEqual(["汤底由猪骨熬制，含猪肉成分。", "趁热先喝汤再吃面。"]);
+    expect(result.staffCard).toEqual({
+      languageCode: "ja-JP",
+      languageName: "日语",
+      greeting: "すみません、翻訳アプリを使っています。少しお手伝いいただけますか？",
+      phrases: [
+        { label: "问是否含猪肉", text: "この料理に豚肉は入っていますか？" },
+        { label: "问推荐菜", text: "おすすめのメニューは何ですか？" },
+      ],
+    });
+  });
+
+  it("sanitizes the staff card (language code, phrase count, empty phrases)", () => {
+    const seen = aiAnalysisSchema.safeParse({
+      ...SAMPLE_AI_ANALYSIS,
+      staffCard: {
+        languageCode: "English",
+        languageName: " 英语 ",
+        greeting: " Hello ",
+        phrases: [
+          { label: "问价格", text: " How much is this? " },
+          { label: "空", text: "   " },
+          { label: "问位置", text: "Where can I find it?" },
+          { label: "三", text: "Third" },
+          { label: "四", text: "Fourth" },
+          { label: "五", text: "Fifth" },
+        ],
+      },
+    });
+    expect(seen.success).toBe(true);
+    if (!seen.success) return;
+    const result = toAnalysisResult(seen.data, "zh-CN");
+    expect(result.staffCard?.languageCode).toBe("en-US");
+    expect(result.staffCard?.languageName).toBe("英语");
+    expect(result.staffCard?.greeting).toBe("Hello");
+    expect(result.staffCard?.phrases).toEqual([
+      { label: "问价格", text: "How much is this?" },
+      { label: "问位置", text: "Where can I find it?" },
+      { label: "三", text: "Third" },
+      { label: "四", text: "Fourth" },
+    ]);
+
+    const emptyPhrases = aiAnalysisSchema.safeParse({
+      ...SAMPLE_AI_ANALYSIS,
+      staffCard: { languageCode: "en-US", languageName: "英语", greeting: "Hello", phrases: [{ label: "x", text: " " }] },
+    });
+    expect(emptyPhrases.success).toBe(true);
+    if (emptyPhrases.success) expect(toAnalysisResult(emptyPhrases.data, "zh-CN").staffCard).toBeUndefined();
   });
 
   it("normalizes confidence given as a percentage and rounds to two decimals", () => {
@@ -80,6 +135,9 @@ describe("aiAnalysisSchema", () => {
       translation: undefined,
       warnings: undefined,
       followUpSuggestions: undefined,
+      bottomLine: undefined,
+      keyPoints: undefined,
+      staffCard: undefined,
       detectedObjects: undefined,
       sections: undefined,
       language: undefined,
@@ -92,6 +150,9 @@ describe("aiAnalysisSchema", () => {
     expect(result.detectedObjects).toEqual([]);
     expect(result.sections).toEqual([]);
     expect(result.language).toBe("zh-CN");
+    expect(result.bottomLine).toBeUndefined();
+    expect(result.keyPoints).toBeUndefined();
+    expect(result.staffCard).toBeUndefined();
   });
 
   it("always uses the requested target language, not the model-reported one", () => {
@@ -126,6 +187,21 @@ describe("aiFollowupResultSchema", () => {
 
   it("rejects an empty answer", () => {
     expect(aiFollowupResultSchema.safeParse({ ...SAMPLE_AI_FOLLOWUP, answer: "" }).success).toBe(false);
+  });
+});
+
+describe("aiStaffMessageSchema", () => {
+  it("validates and maps the staff message translation", () => {
+    const parsed = aiStaffMessageSchema.safeParse(SAMPLE_AI_STAFF_MESSAGE);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(toStaffMessageResult(parsed.data)).toEqual({
+      languageCode: "ja-JP",
+      languageName: "日语",
+      localText: SAMPLE_AI_STAFF_MESSAGE.text,
+    });
+    expect(aiStaffMessageSchema.safeParse({ ...SAMPLE_AI_STAFF_MESSAGE, text: "  " }).success).toBe(false);
+    expect(aiStaffMessageSchema.safeParse({ ...SAMPLE_AI_STAFF_MESSAGE, languageCode: "" }).success).toBe(false);
   });
 });
 
@@ -186,16 +262,40 @@ describe("userContextSchema", () => {
 });
 
 describe("request schemas", () => {
-  it("validates analyze requests", () => {
-    expect(analyzeRequestSchema.safeParse(makeAnalyzeBody()).success).toBe(true);
+  it("validates analyze requests, accepts 1-4 images, and supports the legacy single image field", () => {
+    const parsed = analyzeRequestSchema.safeParse(makeAnalyzeBody({ images: [VALID_JPEG_DATA_URL, VALID_PNG_DATA_URL] }));
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.images).toEqual([VALID_JPEG_DATA_URL, VALID_PNG_DATA_URL]);
+
+    const legacy = analyzeRequestSchema.safeParse({ image: VALID_JPEG_DATA_URL, context: makeContext() });
+    expect(legacy.success).toBe(true);
+    if (legacy.success) expect(legacy.data.images).toEqual([VALID_JPEG_DATA_URL]);
+
     expect(analyzeRequestSchema.safeParse({ image: "x" }).success).toBe(false);
-    expect(analyzeRequestSchema.safeParse(makeAnalyzeBody({ image: 123 })).success).toBe(false);
+    expect(analyzeRequestSchema.safeParse(makeAnalyzeBody({ images: [] })).success).toBe(false);
+    expect(analyzeRequestSchema.safeParse(makeAnalyzeBody({ images: [123] })).success).toBe(false);
+    expect(
+      analyzeRequestSchema.safeParse(makeAnalyzeBody({ images: Array.from({ length: 5 }, () => VALID_JPEG_DATA_URL) }))
+        .success,
+    ).toBe(false);
   });
 
-  it("validates follow-up requests including question length", () => {
+  it("validates follow-up requests including images and question length", () => {
     expect(followupRequestSchema.safeParse(makeFollowupBody()).success).toBe(true);
+    const multi = followupRequestSchema.safeParse(
+      makeFollowupBody({ images: [VALID_JPEG_DATA_URL, VALID_PNG_DATA_URL] }),
+    );
+    expect(multi.success).toBe(true);
+    if (multi.success) expect(multi.data.images).toHaveLength(2);
     expect(followupRequestSchema.safeParse(makeFollowupBody({ question: "  " })).success).toBe(false);
     expect(followupRequestSchema.safeParse(makeFollowupBody({ question: "问".repeat(301) })).success).toBe(false);
     expect(followupRequestSchema.safeParse(makeFollowupBody({ previousResult: { scene: "x" } })).success).toBe(false);
+  });
+
+  it("validates staff message requests", () => {
+    expect(staffMessageRequestSchema.safeParse(makeStaffMessageBody()).success).toBe(true);
+    expect(staffMessageRequestSchema.safeParse(makeStaffMessageBody({ message: "   " })).success).toBe(false);
+    expect(staffMessageRequestSchema.safeParse(makeStaffMessageBody({ message: "问".repeat(301) })).success).toBe(false);
+    expect(staffMessageRequestSchema.safeParse(makeStaffMessageBody({ previousResult: {} })).success).toBe(false);
   });
 });

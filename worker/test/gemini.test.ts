@@ -10,9 +10,11 @@ import {
 import {
   SAMPLE_AI_ANALYSIS,
   SAMPLE_AI_FOLLOWUP,
+  SAMPLE_AI_STAFF_MESSAGE,
   SAMPLE_ANALYSIS_RESULT,
   VALID_JPEG_BASE64,
   VALID_JPEG_DATA_URL,
+  VALID_PNG_DATA_URL,
   geminiEnvelope,
   jsonFetchResponse,
   makeContext,
@@ -54,7 +56,7 @@ describe("GeminiVisionProvider.analyze", () => {
 
     const provider = createProvider(fetchImpl, { onUsage: (usage) => usages.push(usage) });
     const context = makeContext();
-    const result = await provider.analyze({ image: VALID_JPEG_DATA_URL, context, language: "zh-CN" });
+    const result = await provider.analyze({ images: [VALID_JPEG_DATA_URL], context, language: "zh-CN" });
 
     expect(calls).toHaveLength(1);
     const call = calls[0]!;
@@ -91,6 +93,10 @@ describe("GeminiVisionProvider.analyze", () => {
     expect(result.warnings).toBeUndefined();
     expect(result.language).toBe("zh-CN");
     expect(result.sections).toHaveLength(2);
+    expect(result.bottomLine).toBe("这是一碗猪骨汤拉面，汤底浓郁，趁热吃最好。");
+    expect(result.keyPoints).toEqual(["汤底由猪骨熬制，含猪肉成分。", "趁热先喝汤再吃面。"]);
+    expect(result.staffCard?.languageCode).toBe("ja-JP");
+    expect(result.staffCard?.phrases).toHaveLength(2);
     expect(usages).toHaveLength(1);
     expect(usages[0]).toMatchObject({
       kind: "analyze",
@@ -108,7 +114,7 @@ describe("GeminiVisionProvider.analyze", () => {
       return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
     }) as typeof fetch;
     const provider = createProvider(fetchImpl, { thinkingLevel: "" });
-    await provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    await provider.analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" });
     const config = sentBody?.generationConfig as Record<string, unknown>;
     expect(config).not.toHaveProperty("thinkingConfig");
     expect(config.responseMimeType).toBe("application/json");
@@ -123,7 +129,7 @@ describe("GeminiVisionProvider.analyze", () => {
         }),
       )) as typeof fetch;
     const provider = createProvider(fetchImpl);
-    const result = await provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    const result = await provider.analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" });
     expect(result.title).toBe("豚骨拉面");
   });
 
@@ -134,7 +140,7 @@ describe("GeminiVisionProvider.analyze", () => {
       )) as typeof fetch;
     const provider = createProvider(fetchImpl);
     const error = await expectProviderError(
-      provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+      provider.analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" }),
     );
     expect(error.code).toBe("IMAGE_UNCLEAR");
     expect(error.message).toContain("不够清晰");
@@ -145,7 +151,7 @@ describe("GeminiVisionProvider.analyze", () => {
       jsonFetchResponse(geminiEnvelope({ ...SAMPLE_AI_ANALYSIS, scene: "astrology" }))) as typeof fetch;
     const schemaError = await expectProviderError(
       createProvider(badSchemaFetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -156,7 +162,7 @@ describe("GeminiVisionProvider.analyze", () => {
     const nonJsonFetch = (async () => jsonFetchResponse(geminiEnvelope(null, { text: "sorry, I cannot" }))) as typeof fetch;
     const jsonError = await expectProviderError(
       createProvider(nonJsonFetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -169,7 +175,7 @@ describe("GeminiVisionProvider.analyze", () => {
       jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS, { finishReason: "SAFETY" }))) as typeof fetch;
     const error1 = await expectProviderError(
       createProvider(finishBlock).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -180,7 +186,7 @@ describe("GeminiVisionProvider.analyze", () => {
       jsonFetchResponse({ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } })) as typeof fetch;
     const error2 = await expectProviderError(
       createProvider(promptBlock).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -192,7 +198,7 @@ describe("GeminiVisionProvider.analyze", () => {
     const fetchImpl = (async () =>
       jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS, { finishReason: "MAX_TOKENS" }))) as typeof fetch;
     const error = await expectProviderError(
-      createProvider(fetchImpl).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+      createProvider(fetchImpl).analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" }),
     );
     expect(error.code).toBe("AI_INVALID_RESPONSE");
   });
@@ -205,7 +211,7 @@ describe("GeminiVisionProvider.analyze", () => {
         { "retry-after": "30" },
       )) as typeof fetch;
     const error = await expectProviderError(
-      createProvider(fetchImpl).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+      createProvider(fetchImpl).analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" }),
     );
     expect(error.code).toBe("QUOTA_EXCEEDED");
     expect(error.upstreamStatus).toBe(429);
@@ -220,7 +226,7 @@ describe("GeminiVisionProvider.analyze", () => {
     );
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -247,7 +253,7 @@ describe("GeminiVisionProvider.analyze", () => {
     );
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -264,7 +270,7 @@ describe("GeminiVisionProvider.analyze", () => {
     );
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -283,7 +289,7 @@ describe("GeminiVisionProvider.analyze", () => {
     );
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -303,7 +309,7 @@ describe("GeminiVisionProvider.analyze", () => {
     );
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -320,7 +326,7 @@ describe("GeminiVisionProvider.analyze", () => {
       .mockResolvedValueOnce(jsonFetchResponse({ error: { message: "unavailable" } }, 503))
       .mockResolvedValueOnce(jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS)));
     const provider = createProvider(fetchImpl as unknown as typeof fetch, { sleep });
-    const result = await provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    const result = await provider.analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" });
     expect(result.title).toBe("豚骨拉面");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledTimes(1);
@@ -330,7 +336,7 @@ describe("GeminiVisionProvider.analyze", () => {
     const fetchImpl = vi.fn(async () => jsonFetchResponse({ error: { message: "down" } }, 500));
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -343,7 +349,7 @@ describe("GeminiVisionProvider.analyze", () => {
     });
     const networkError = await expectProviderError(
       createProvider(networkFetch as unknown as typeof fetch).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -363,7 +369,7 @@ describe("GeminiVisionProvider.analyze", () => {
     );
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch, { timeoutMs: 15 }).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -377,7 +383,7 @@ describe("GeminiVisionProvider.analyze", () => {
     const fetchImpl = vi.fn(async () => jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS)));
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch).analyze({
-        image: "data:image/png;base64,AAAA",
+        images: ["data:image/png;base64,AAAA"],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -430,7 +436,7 @@ describe("GeminiVisionProvider fallback model", () => {
     });
 
     const result = await provider.followup({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       previousResult: SAMPLE_ANALYSIS_RESULT,
       question: "这道菜辣吗？",
       context: makeContext({ targetLanguage: "zh-CN" }),
@@ -468,7 +474,7 @@ describe("GeminiVisionProvider fallback model", () => {
     });
 
     const result = await provider.analyze({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       context: makeContext(),
       language: "zh-CN",
     });
@@ -490,7 +496,7 @@ describe("GeminiVisionProvider fallback model", () => {
     });
 
     const error = await expectProviderError(
-      provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+      provider.analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" }),
     );
 
     expect(error.code).toBe("AI_TIMEOUT");
@@ -534,7 +540,7 @@ describe("GeminiVisionProvider fallback model", () => {
     });
 
     const result = await provider.analyze({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       context: makeContext(),
       language: "zh-CN",
     });
@@ -560,7 +566,7 @@ describe("GeminiVisionProvider fallback model", () => {
     });
 
     const error = await expectProviderError(
-      provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+      provider.analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" }),
     );
 
     expect(error.code).toBe("AI_TIMEOUT");
@@ -592,7 +598,7 @@ describe("GeminiVisionProvider fallback model", () => {
       sleep,
       onUsage: (usage) => usages.push(usage),
     });
-    const result = await provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    const result = await provider.analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" });
 
     expect(result.title).toBe("豚骨拉面");
     expect(calls.map((call) => call.url)).toEqual([
@@ -622,7 +628,7 @@ describe("GeminiVisionProvider fallback model", () => {
       return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
     });
     const result404 = await createProvider(fetch404 as unknown as typeof fetch, fallbackOptions).analyze({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       context: makeContext(),
       language: "zh-CN",
     });
@@ -637,7 +643,7 @@ describe("GeminiVisionProvider fallback model", () => {
       return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
     });
     const networkResult = await createProvider(networkFetch as unknown as typeof fetch, fallbackOptions).analyze({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       context: makeContext(),
       language: "zh-CN",
     });
@@ -661,7 +667,7 @@ describe("GeminiVisionProvider fallback model", () => {
     );
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch, fallbackOptions).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -702,7 +708,7 @@ describe("GeminiVisionProvider fallback model", () => {
     const result = await createProvider(fetchImpl as unknown as typeof fetch, {
       ...fallbackOptions,
       onUsage: (usage) => usages.push(usage),
-    }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    }).analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" });
 
     expect(result.title).toBe("豚骨拉面");
     expect(calls).toHaveLength(2);
@@ -733,7 +739,7 @@ describe("GeminiVisionProvider fallback model", () => {
     );
     const dailyError = await expectProviderError(
       createProvider(dailyFetch as unknown as typeof fetch, fallbackOptions).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -769,7 +775,7 @@ describe("GeminiVisionProvider fallback model", () => {
     );
     const rateError = await expectProviderError(
       createProvider(rateFetch as unknown as typeof fetch, fallbackOptions).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -796,7 +802,7 @@ describe("GeminiVisionProvider fallback model", () => {
     );
     const keyError = await expectProviderError(
       createProvider(invalidKeyFetch as unknown as typeof fetch, fallbackOptions).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -812,7 +818,7 @@ describe("GeminiVisionProvider fallback model", () => {
     );
     const badRequestError = await expectProviderError(
       createProvider(badRequestFetch as unknown as typeof fetch, fallbackOptions).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -830,7 +836,7 @@ describe("GeminiVisionProvider fallback model", () => {
     );
     const timeoutError = await expectProviderError(
       createProvider(slowFetch as unknown as typeof fetch, { ...fallbackOptions, timeoutMs: 15 }).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -870,7 +876,7 @@ describe("GeminiVisionProvider fallback model", () => {
       onUsage: (usage) => usages.push(usage),
     });
     const result = await provider.analyze({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       context: makeContext(),
       language: "zh-CN",
     });
@@ -901,7 +907,7 @@ describe("GeminiVisionProvider fallback model", () => {
     const result = await createProvider(fetchImpl as unknown as typeof fetch, {
       fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
       sleep: async () => undefined,
-    }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    }).analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" });
 
     expect(result.title).toBe("豚骨拉面");
     // Primary gets 2 attempts; each fallback is tried once.
@@ -932,7 +938,7 @@ describe("GeminiVisionProvider fallback model", () => {
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch, {
         fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
-      }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+      }).analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" }),
     );
 
     expect(error.code).toBe("AI_UNAVAILABLE");
@@ -993,7 +999,7 @@ describe("GeminiVisionProvider fallback model", () => {
     const error = await expectProviderError(
       createProvider(fetchImpl as unknown as typeof fetch, {
         fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
-      }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+      }).analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" }),
     );
 
     expect(error.code).toBe("QUOTA_EXCEEDED");
@@ -1023,7 +1029,7 @@ describe("GeminiVisionProvider fallback model", () => {
     const result = await createProvider(fetchImpl as unknown as typeof fetch, {
       fallbackModels: [" ", "gemini-backup", "gemini-test-model", "gemini-backup", ""],
       sleep: async () => undefined,
-    }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    }).analyze({ images: [VALID_JPEG_DATA_URL], context: makeContext(), language: "zh-CN" });
 
     expect(result.title).toBe("豚骨拉面");
     expect(calls.map((url) => url.split("/models/")[1])).toEqual([
@@ -1043,7 +1049,7 @@ describe("GeminiVisionProvider fallback model", () => {
       return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_FOLLOWUP));
     });
     const result = await createProvider(fetchImpl as unknown as typeof fetch, fallbackOptions).followup({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       previousResult: SAMPLE_ANALYSIS_RESULT,
       question: "这道菜辣吗？",
       context: makeContext({ targetLanguage: "zh-CN" }),
@@ -1058,7 +1064,7 @@ describe("GeminiVisionProvider fallback model", () => {
       createProvider(sameFetch as unknown as typeof fetch, {
         fallbackModels: ["gemini-test-model"],
       }).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -1069,7 +1075,7 @@ describe("GeminiVisionProvider fallback model", () => {
     const disabledFetch = vi.fn(async () => jsonFetchResponse({ error: { message: "down" } }, 500));
     await expectProviderError(
       createProvider(disabledFetch as unknown as typeof fetch, { fallbackModels: [] }).analyze({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         context: makeContext(),
         language: "zh-CN",
       }),
@@ -1092,7 +1098,7 @@ describe("GeminiVisionProvider.followup", () => {
 
     const provider = createProvider(fetchImpl);
     const result = await provider.followup({
-      image: VALID_JPEG_DATA_URL,
+      images: [VALID_JPEG_DATA_URL],
       previousResult: SAMPLE_ANALYSIS_RESULT,
       question: "这道菜辣吗？",
       context: makeContext({ targetLanguage: "zh-CN" }),
@@ -1120,9 +1126,96 @@ describe("GeminiVisionProvider.followup", () => {
       jsonFetchResponse(geminiEnvelope({ answer: "", followUpSuggestions: null, warnings: null, language: "zh-CN" }))) as typeof fetch;
     const error = await expectProviderError(
       createProvider(fetchImpl).followup({
-        image: VALID_JPEG_DATA_URL,
+        images: [VALID_JPEG_DATA_URL],
         previousResult: SAMPLE_ANALYSIS_RESULT,
         question: "这道菜辣吗？",
+        context: makeContext(),
+      }),
+    );
+    expect(error.code).toBe("AI_INVALID_RESPONSE");
+  });
+
+  it("attaches every saved image to follow-up requests", async () => {
+    let sentBody: { contents: Array<{ parts: Array<Record<string, unknown>> }> } | undefined;
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body)) as typeof sentBody;
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_FOLLOWUP));
+    }) as typeof fetch;
+    await createProvider(fetchImpl).followup({
+      images: [VALID_JPEG_DATA_URL, VALID_PNG_DATA_URL],
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      question: "背面写了什么？",
+      context: makeContext(),
+    });
+    const parts = sentBody!.contents[0]!.parts;
+    expect(parts).toHaveLength(3);
+    expect(parts[0]).toMatchObject({ inlineData: { mimeType: "image/jpeg" } });
+    expect(parts[1]).toMatchObject({ inlineData: { mimeType: "image/png" } });
+    expect(parts[2]!.text).toContain("背面写了什么？");
+  });
+});
+
+describe("GeminiVisionProvider multiple images and staff message", () => {
+  it("attaches multiple analysis images in order in one request", async () => {
+    let sentBody: { contents: Array<{ parts: Array<Record<string, unknown>> }> } | undefined;
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body)) as typeof sentBody;
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as typeof fetch;
+    const result = await createProvider(fetchImpl).analyze({
+      images: [VALID_JPEG_DATA_URL, VALID_PNG_DATA_URL],
+      context: makeContext(),
+      language: "zh-CN",
+    });
+    expect(result.title).toBe("豚骨拉面");
+    const parts = sentBody!.contents[0]!.parts;
+    expect(parts).toHaveLength(3);
+    expect(parts[0]).toEqual({ inlineData: { mimeType: "image/jpeg", data: VALID_JPEG_BASE64 } });
+    expect(parts[1]).toMatchObject({ inlineData: { mimeType: "image/png" } });
+    expect(parts[2]!.text).toContain("attached image(s)");
+  });
+
+  it("translates a short message with a text-only request and records staff usage", async () => {
+    let sentBody:
+      | {
+          contents: Array<{ parts: Array<Record<string, unknown>> }>;
+          systemInstruction: { parts: Array<{ text: string }> };
+          generationConfig: Record<string, unknown>;
+        }
+      | undefined;
+    const usages: GeminiUsage[] = [];
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body)) as typeof sentBody;
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_STAFF_MESSAGE));
+    }) as typeof fetch;
+    const result = await createProvider(fetchImpl, { onUsage: (usage) => usages.push(usage) }).staffMessage({
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      message: "我对花生过敏，请确认这道菜不含花生。",
+      context: makeContext(),
+    });
+
+    expect(result).toEqual({
+      languageCode: "ja-JP",
+      languageName: "日语",
+      localText: SAMPLE_AI_STAFF_MESSAGE.text,
+    });
+    const body = sentBody!;
+    expect(body.systemInstruction.parts[0]!.text).toContain("short message");
+    expect(body.generationConfig.responseSchema).toBeTruthy();
+    expect(body.contents[0]!.parts).toHaveLength(1);
+    const prompt = body.contents[0]!.parts[0]!.text as string;
+    expect(prompt).toContain("<message_to_translate>\n我对花生过敏，请确认这道菜不含花生。\n</message_to_translate>");
+    expect(usages).toHaveLength(1);
+    expect(usages[0]!.kind).toBe("staff");
+  });
+
+  it("rejects malformed staff message output", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(geminiEnvelope({ languageCode: "ja-JP", languageName: "日语", text: "" }))) as typeof fetch;
+    const error = await expectProviderError(
+      createProvider(fetchImpl).staffMessage({
+        previousResult: SAMPLE_ANALYSIS_RESULT,
+        message: "这个多少钱？",
         context: makeContext(),
       }),
     );

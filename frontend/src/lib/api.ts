@@ -9,6 +9,7 @@ import {
   type FollowupResult,
   type HealthStatus,
   type PublicConfig,
+  type StaffMessageResult,
   type UserContext,
   type VerifyKeyResult,
 } from "@look-understand/shared";
@@ -169,6 +170,7 @@ export function mergePublicConfig(remote: Partial<PublicConfig> | null | undefin
         ? remote.defaultTargetLanguage
         : DEFAULT_PUBLIC_CONFIG.defaultTargetLanguage,
     maxImageBytes: isFinitePositive(remote.maxImageBytes) ? remote.maxImageBytes : DEFAULT_PUBLIC_CONFIG.maxImageBytes,
+    maxImages: isFinitePositive(remote.maxImages) ? Math.floor(remote.maxImages) : DEFAULT_PUBLIC_CONFIG.maxImages,
     maxQuestionLength: isFinitePositive(remote.maxQuestionLength)
       ? remote.maxQuestionLength
       : DEFAULT_PUBLIC_CONFIG.maxQuestionLength,
@@ -207,7 +209,7 @@ export async function fetchPublicConfig(options: RequestOptions = {}): Promise<P
 }
 
 export interface AnalyzeInput {
-  image: string;
+  images: string[];
   context: UserContext;
 }
 
@@ -229,7 +231,7 @@ export async function analyzeImage(
 }
 
 export interface FollowupInput {
-  image: string;
+  images: string[];
   previousResult: AnalysisResult;
   question: string;
   context: UserContext;
@@ -250,6 +252,30 @@ export async function askFollowup(
     requestOptions,
   );
   return meta ? { answer: data, meta } : { answer: data };
+}
+
+export interface StaffMessageInput {
+  previousResult: AnalysisResult;
+  message: string;
+  context: UserContext;
+}
+
+/** Translates a short Chinese message into the local language for showing to staff. */
+export async function translateStaffMessage(
+  input: StaffMessageInput,
+  options: ApiKeyRequestOptions = {},
+): Promise<{ translation: StaffMessageResult; meta?: ApiMeta }> {
+  const { apiKey, ...requestOptions } = options;
+  const { data, meta } = await requestJson<StaffMessageResult>(
+    "/api/staff-message",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { [API_KEY_HEADER]: requireApiKey(apiKey) },
+    },
+    requestOptions,
+  );
+  return meta ? { translation: data, meta } : { translation: data };
 }
 
 /** Lightweight key check against GET /api/verify-key (no image tokens consumed). */

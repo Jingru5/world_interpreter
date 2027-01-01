@@ -1,4 +1,4 @@
-import type { AnalysisResult, FollowupResult } from "@look-understand/shared";
+import type { AnalysisResult, FollowupResult, StaffMessageResult } from "@look-understand/shared";
 import { API_KEY_HEADER } from "@look-understand/shared";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
@@ -6,6 +6,7 @@ import { VisionProviderError } from "../src/ai/errors";
 import type { VisionProvider } from "../src/ai/VisionProvider";
 import {
   SAMPLE_AI_ANALYSIS,
+  SAMPLE_ANALYSIS_RESULT,
   TEST_API_KEY,
   TEST_AQ_API_KEY,
   TEST_INVALID_API_KEY,
@@ -22,6 +23,7 @@ import {
   makeEnv,
   makeFollowupBody,
   makeJpegDataUrlOfBytes,
+  makeStaffMessageBody,
   postJsonRequest,
 } from "./helpers";
 
@@ -39,6 +41,7 @@ function createMockProvider(): {
   provider: VisionProvider;
   analyze: ReturnType<typeof vi.fn>;
   followup: ReturnType<typeof vi.fn>;
+  staffMessage: ReturnType<typeof vi.fn>;
 } {
   const analyze = vi.fn(async () => ({
     scene: "restaurant",
@@ -54,7 +57,17 @@ function createMockProvider(): {
     answer: "不辣。",
     language: "zh-CN",
   })) as unknown as ReturnType<typeof vi.fn>;
-  return { provider: { analyze, followup } as unknown as VisionProvider, analyze, followup };
+  const staffMessage = vi.fn(async () => ({
+    languageCode: "ja-JP",
+    languageName: "日语",
+    localText: "ピーナッツは入っていますか？",
+  })) as unknown as ReturnType<typeof vi.fn>;
+  return {
+    provider: { analyze, followup, staffMessage } as unknown as VisionProvider,
+    analyze,
+    followup,
+    staffMessage,
+  };
 }
 
 function jsonBody<T>(response: Response): Promise<T> {
@@ -95,6 +108,7 @@ describe("GET /api/config", () => {
     expect(body.ok).toBe(true);
     expect(body.data.appName).toBe("Look & Understand");
     expect(body.data.defaultTargetLanguage).toBe("zh-CN");
+    expect(body.data.maxImages).toBe(4);
     expect(body.data.dailyRequestLimit).toBeUndefined();
     expect(Array.isArray(body.data.targetLanguages)).toBe(true);
     expect(body.data.aiDisclosure).toBeTruthy();
@@ -195,6 +209,7 @@ describe("unknown routes and errors", () => {
         throw new Error(`kaboom with secret internals ${TEST_API_KEY}`);
       },
       followup: async () => ({ answer: "x", language: "zh-CN" }),
+      staffMessage: async () => ({ languageCode: "en-US", languageName: "英语", localText: "x" }),
     } satisfies VisionProvider;
     const app = createApp({ logger, createProvider: () => provider });
     const res = await app.request(authPost("/api/analyze", makeAnalyzeBody()), undefined, makeEnv());
@@ -340,9 +355,12 @@ describe("POST /api/analyze", () => {
     const cases: Array<[Request, number, string]> = [
       [authPost("/api/analyze", "{not json"), 400, "INVALID_REQUEST"],
       [authPost("/api/analyze", {}), 400, "INVALID_REQUEST"],
-      [authPost("/api/analyze", makeAnalyzeBody({ image: "data:image/gif;base64," + "A".repeat(100) })), 400, "INVALID_IMAGE"],
-      [authPost("/api/analyze", makeAnalyzeBody({ image: "data:image/png;base64,AAAA" })), 400, "INVALID_IMAGE"],
+      [authPost("/api/analyze", makeAnalyzeBody({ images: ["data:image/gif;base64," + "A".repeat(100)] })), 400, "INVALID_IMAGE"],
+      [authPost("/api/analyze", makeAnalyzeBody({ images: ["data:image/png;base64,AAAA"] })), 400, "INVALID_IMAGE"],
+      [authPost("/api/analyze", makeAnalyzeBody({ images: [VALID_JPEG_DATA_URL, "data:image/png;base64,AAAA"] })), 400, "INVALID_IMAGE"],
       [authPost("/api/analyze", makeAnalyzeBody({ context: { targetLanguage: "zh-CN" } })), 400, "INVALID_REQUEST"],
+      [authPost("/api/analyze", makeAnalyzeBody({ images: [] })), 400, "INVALID_REQUEST"],
+      [authPost("/api/analyze", makeAnalyzeBody({ images: Array.from({ length: 5 }, () => VALID_JPEG_DATA_URL) })), 400, "INVALID_REQUEST"],
     ];
     for (const [request, status, code] of cases) {
       const res = await app.request(request, undefined, makeEnv());
@@ -360,7 +378,7 @@ describe("POST /api/analyze", () => {
     // Config clamps MAX_IMAGE_BYTES to a minimum of 50,000 bytes; use a 60,000-byte JPEG.
     const largeImage = makeJpegDataUrlOfBytes(60_000);
     const res = await app.request(
-      authPost("/api/analyze", makeAnalyzeBody({ image: largeImage })),
+      authPost("/api/analyze", makeAnalyzeBody({ images: [largeImage] })),
       undefined,
       makeEnv({ MAX_IMAGE_BYTES: "50000" }),
     );
@@ -371,7 +389,7 @@ describe("POST /api/analyze", () => {
 
     // Raising the limit lets the same image through.
     const allowed = await app.request(
-      authPost("/api/analyze", makeAnalyzeBody({ image: largeImage })),
+      authPost("/api/analyze", makeAnalyzeBody({ images: [largeImage] })),
       undefined,
       makeEnv({ MAX_IMAGE_BYTES: "200000" }),
     );
@@ -381,7 +399,7 @@ describe("POST /api/analyze", () => {
   it("rejects oversized bodies before parsing", async () => {
     const { provider } = createMockProvider();
     const app = createApp({ createProvider: () => provider });
-    const huge = "x".repeat(6 * 1024 * 1024 + 10);
+    const huge = "x".repeat(20 * 1024 * 1024 + 10);
     const res = await app.request(authPost("/api/analyze", huge), undefined, makeEnv());
     expect(res.status).toBe(413);
     const body = await jsonBody<ApiErrorBody>(res);
@@ -401,10 +419,38 @@ describe("POST /api/analyze", () => {
     expect(body.meta?.requestId).toMatch(/^[a-f0-9]{8}$/);
     expect(body.meta).not.toHaveProperty("remainingDaily");
     expect(analyze).toHaveBeenCalledTimes(1);
-    const arg = (analyze.mock.calls[0] as unknown[])[0] as { image: string; language: string; context: { targetLanguage: string } };
-    expect(arg.image).toBe(VALID_JPEG_DATA_URL);
+    const arg = (analyze.mock.calls[0] as unknown[])[0] as {
+      images: string[];
+      language: string;
+      context: { targetLanguage: string };
+    };
+    expect(arg.images).toEqual([VALID_JPEG_DATA_URL]);
     expect(arg.language).toBe("zh-CN");
     expect(arg.context.targetLanguage).toBe("zh-CN");
+  });
+
+  it("accepts multiple images, a legacy single image field, and validates every image", async () => {
+    const { provider, analyze } = createMockProvider();
+    const app = createApp({ logger: quietLogger, createProvider: () => provider });
+
+    const twoImages = [VALID_JPEG_DATA_URL, VALID_JPEG_DATA_URL];
+    const res = await app.request(
+      authPost("/api/analyze", makeAnalyzeBody({ images: twoImages })),
+      undefined,
+      makeEnv(),
+    );
+    expect(res.status).toBe(200);
+    const arg = (analyze.mock.calls[0] as unknown[])[0] as { images: string[] };
+    expect(arg.images).toEqual(twoImages);
+
+    const legacy = await app.request(
+      authPost("/api/analyze", { image: VALID_JPEG_DATA_URL, context: makeContext() }),
+      undefined,
+      makeEnv(),
+    );
+    expect(legacy.status).toBe(200);
+    const legacyArg = (analyze.mock.calls[1] as unknown[])[0] as { images: string[] };
+    expect(legacyArg.images).toEqual([VALID_JPEG_DATA_URL]);
   });
 
   it("maps VisionProviderError codes to HTTP statuses and preserves retryAfterSeconds", async () => {
@@ -423,6 +469,7 @@ describe("POST /api/analyze", () => {
           throw error;
         },
         followup: async () => ({ answer: "x", language: "zh-CN" }),
+        staffMessage: async () => ({ languageCode: "en-US", languageName: "英语", localText: "x" }),
       } satisfies VisionProvider;
       const app = createApp({ logger: quietLogger, createProvider: () => provider });
       const res = await app.request(authPost("/api/analyze", makeAnalyzeBody()), undefined, makeEnv());
@@ -753,9 +800,26 @@ describe("POST /api/followup", () => {
     expect(body.meta?.requestId).toMatch(/^[a-f0-9]{8}$/);
     expect(body.meta).not.toHaveProperty("remainingDaily");
     expect(followup).toHaveBeenCalledTimes(1);
-    const arg = (followup.mock.calls[0] as unknown[])[0] as { question: string; context: { targetLanguage: string } };
+    const arg = (followup.mock.calls[0] as unknown[])[0] as {
+      images: string[];
+      question: string;
+      context: { targetLanguage: string };
+    };
+    expect(arg.images).toEqual([VALID_JPEG_DATA_URL]);
     expect(arg.question).toBe("这道菜辣吗？");
     expect(arg.context.targetLanguage).toBe("zh-CN");
+
+    const multi = await app.request(
+      authPost(
+        "/api/followup",
+        makeFollowupBody({ images: [VALID_JPEG_DATA_URL, VALID_JPEG_DATA_URL] }),
+      ),
+      undefined,
+      makeEnv(),
+    );
+    expect(multi.status).toBe(200);
+    const multiArg = (followup.mock.calls[1] as unknown[])[0] as { images: string[] };
+    expect(multiArg.images).toHaveLength(2);
   });
 
   it("maps provider errors and redacts the key from logs", async () => {
@@ -775,6 +839,99 @@ describe("POST /api/followup", () => {
     expect(body.error.code).toBe("API_KEY_INVALID");
     expect(text()).not.toContain(TEST_API_KEY);
     expect(text()).toContain("[redacted]");
+  });
+});
+
+describe("POST /api/staff-message", () => {
+  it("requires a personal key and validates the message before calling the provider", async () => {
+    const { provider, staffMessage } = createMockProvider();
+    const app = createApp({ logger: quietLogger, createProvider: () => provider });
+
+    const noKey = await app.request(postJsonRequest("/api/staff-message", makeStaffMessageBody()), undefined, makeEnv());
+    expect(noKey.status).toBe(401);
+    expect((await jsonBody<ApiErrorBody>(noKey)).error.code).toBe("API_KEY_REQUIRED");
+
+    for (const body of [
+      makeStaffMessageBody({ message: "   " }),
+      makeStaffMessageBody({ message: "问".repeat(301) }),
+      makeStaffMessageBody({ context: { targetLanguage: "zh-CN" } }),
+      makeStaffMessageBody({ previousResult: {} }),
+    ]) {
+      const res = await app.request(authPost("/api/staff-message", body), undefined, makeEnv());
+      expect(res.status).toBe(400);
+      expect((await jsonBody<ApiErrorBody>(res)).error.code).toBe("INVALID_REQUEST");
+    }
+    expect(staffMessage).not.toHaveBeenCalled();
+  });
+
+  it("translates a short message and never logs the message, output or key", async () => {
+    const { provider, staffMessage } = createMockProvider();
+    const { logger, text } = createCollectingLogger();
+    const app = createApp({ logger, createProvider: () => provider });
+    const context = makeContext();
+    const res = await app.request(
+      authPost(
+        "/api/staff-message",
+        makeStaffMessageBody({ message: "  我对花生过敏，请确认这道菜不含花生。 ", context }),
+      ),
+      undefined,
+      makeEnv(),
+    );
+    expect(res.status).toBe(200);
+    const body = await jsonBody<ApiSuccessBody<StaffMessageResult>>(res);
+    expect(body.ok).toBe(true);
+    expect(body.data).toEqual({
+      languageCode: "ja-JP",
+      languageName: "日语",
+      localText: "ピーナッツは入っていますか？",
+    });
+    expect(body.meta?.requestId).toMatch(/^[a-f0-9]{8}$/);
+    expect(staffMessage).toHaveBeenCalledTimes(1);
+    expect(staffMessage).toHaveBeenCalledWith({
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      message: "我对花生过敏，请确认这道菜不含花生。",
+      context,
+    });
+    const logs = text();
+    expect(logs).not.toContain("花生");
+    expect(logs).not.toContain("ピーナッツ");
+    expect(logs).not.toContain(TEST_API_KEY);
+    expect(logs).toContain('"route":"/api/staff-message"');
+    expect(logs).toContain('"messageChars":18');
+  });
+
+  it("maps provider errors and shares the client rate limit with other AI routes", async () => {
+    const failing = {
+      analyze: vi.fn(),
+      followup: vi.fn(),
+      staffMessage: vi.fn(async () => {
+        throw new VisionProviderError("QUOTA_EXCEEDED", "额度用完", { retryAfterSeconds: 30 });
+      }),
+    } as unknown as VisionProvider;
+    const app = createApp({ logger: quietLogger, createProvider: () => failing });
+    const res = await app.request(authPost("/api/staff-message", makeStaffMessageBody()), undefined, makeEnv());
+    expect(res.status).toBe(429);
+    const body = await jsonBody<ApiErrorBody>(res);
+    expect(body.error.code).toBe("QUOTA_EXCEEDED");
+    expect(body.error.retryAfterSeconds).toBe(30);
+
+    const { provider } = createMockProvider();
+    const limitedApp = createApp({ logger: quietLogger, createProvider: () => provider });
+    const env = makeEnv({ CLIENT_RATE_LIMIT_PER_MINUTE: "1" });
+    const client = { "cf-connecting-ip": "203.0.113.9" };
+    const first = await limitedApp.request(
+      postJsonRequest("/api/staff-message", makeStaffMessageBody(), apiKeyHeaders(client)),
+      undefined,
+      env,
+    );
+    expect(first.status).toBe(200);
+    const second = await limitedApp.request(
+      postJsonRequest("/api/analyze", makeAnalyzeBody(), apiKeyHeaders(client)),
+      undefined,
+      env,
+    );
+    expect(second.status).toBe(429);
+    expect((await jsonBody<ApiErrorBody>(second)).error.code).toBe("RATE_LIMITED");
   });
 });
 

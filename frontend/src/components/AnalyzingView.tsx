@@ -16,6 +16,8 @@ export type AnalyzingPhase = "preparing" | "analyzing" | "error";
 
 export interface AnalyzingViewProps {
   imageSrc: string;
+  /** Number of attached photos when more than one was submitted. */
+  imageCount?: number;
   phase: AnalyzingPhase;
   error?: UserFacingError;
   onRetry?: () => void;
@@ -27,6 +29,7 @@ export interface AnalyzingViewProps {
 /** Minimal full-screen loading state with a scan line over the captured image. */
 export function AnalyzingView({
   imageSrc,
+  imageCount,
   phase,
   error,
   onRetry,
@@ -119,7 +122,16 @@ export function AnalyzingView({
         </div>
       ) : (
         <div className={styles.status} aria-live="polite">
-          <p className={styles.statusText}>{phase === "preparing" ? "正在处理图片…" : message}</p>
+          <p className={styles.statusText}>
+            {phase === "preparing"
+              ? imageCount && imageCount > 1
+                ? `正在处理 ${imageCount} 张图片…`
+                : "正在处理图片…"
+              : message}
+          </p>
+          {imageCount && imageCount > 1 ? (
+            <p className={styles.imageCount}>共 {imageCount} 张照片 · 已按顺序一起分析</p>
+          ) : null}
           <div className={styles.dots} aria-hidden="true">
             <span />
             <span />

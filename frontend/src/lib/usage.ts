@@ -125,7 +125,7 @@ function notifyUsageChanged(): void {
   }
 }
 
-/** Records one analysis or follow-up request from this browser (after local key validation). */
+/** Records one AI request (analysis, follow-up, or staff-card translation) from this browser. */
 export function recordAiRequest(options: UsageMutationOptions = {}): DailyUsage {
   const now = options.now ?? new Date();
   const storage = resolveStorage(options);
@@ -179,8 +179,9 @@ export function clearQuotaNotice(options: UsageMutationOptions = {}): DailyUsage
 }
 
 /**
- * Wraps an AI request (analysis or follow-up): counts it when the local key format is valid and
- * records/clears the 429 quota hint. The request function still handles its own key validation.
+ * Wraps an AI request (analysis, follow-up, or staff-card translation): counts it when the local
+ * key format is valid and records/clears the 429 quota hint. The request function still handles
+ * its own key validation.
  */
 export async function trackAiUsage<T>(
   apiKey: string,

@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 import { buildAnalyzePrompt } from "../src/prompts/analyze";
 import { buildContextBlock, buildContextInstructions } from "../src/prompts/context";
 import { buildFollowupPrompt } from "../src/prompts/followup";
-import { ANALYZE_SYSTEM_PROMPT, FOLLOWUP_SYSTEM_PROMPT } from "../src/prompts/system";
+import { buildStaffMessagePrompt } from "../src/prompts/staffMessage";
+import {
+  ANALYZE_SYSTEM_PROMPT,
+  FOLLOWUP_SYSTEM_PROMPT,
+  STAFF_MESSAGE_SYSTEM_PROMPT,
+} from "../src/prompts/system";
 import { SAMPLE_ANALYSIS_RESULT, makeContext } from "./helpers";
 
 describe("context prompt block", () => {
@@ -116,6 +121,56 @@ describe("buildAnalyzePrompt", () => {
     const prompt = buildAnalyzePrompt(makeContext({ targetLanguage: "zh-CN" }));
     expect(prompt).toContain("Simplified Chinese (简体中文)");
     expect(prompt).toContain('language: "zh-CN"');
+  });
+
+  it("requests conclusion-first fields, a local-language staff card, and multi-photo handling", () => {
+    const prompt = buildAnalyzePrompt(makeContext());
+    expect(prompt).toContain("- bottomLine:");
+    expect(prompt).toContain("- keyPoints:");
+    expect(prompt).toContain("- staffCard:");
+    expect(prompt).toContain("BCP-47");
+    expect(prompt).toContain("greeting");
+    expect(prompt).toContain("phrases");
+    expect(prompt).toContain("attached image(s)");
+    expect(ANALYZE_SYSTEM_PROMPT).toContain("up to 4 photos");
+    expect(ANALYZE_SYSTEM_PROMPT).toContain("SAME subject");
+  });
+});
+
+describe("buildStaffMessagePrompt", () => {
+  it("includes context, scene hints, preferred language, and the user's message", () => {
+    const prompt = buildStaffMessagePrompt({
+      context: makeContext(),
+      previousResult: {
+        ...SAMPLE_ANALYSIS_RESULT,
+        staffCard: {
+          languageCode: "ja-JP",
+          languageName: "日语",
+          greeting: "すみません",
+          phrases: [{ label: "问推荐", text: "おすすめは？" }],
+        },
+      },
+      message: "我对花生过敏，请确认这道菜不含花生。",
+    });
+    expect(prompt).toContain("<user_context>");
+    expect(prompt).toContain("日本 · 东京都 · 新宿区");
+    expect(prompt).toContain("<scene_context>");
+    expect(prompt).toContain("preferred local language from the analysis staff card: 日语 (ja-JP)");
+    expect(prompt).toContain("<message_to_translate>\n我对花生过敏，请确认这道菜不含花生。\n</message_to_translate>");
+    expect(prompt).toContain("languageCode");
+    expect(prompt).toContain("languageName");
+    expect(prompt).toContain("Simplified Chinese");
+    expect(STAFF_MESSAGE_SYSTEM_PROMPT).toContain("Never add facts");
+  });
+
+  it("works when the previous result has no staff card", () => {
+    const prompt = buildStaffMessagePrompt({
+      context: makeContext(),
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      message: "这个多少钱？",
+    });
+    expect(prompt).not.toContain("preferred local language from the analysis staff card");
+    expect(prompt).toContain("这个多少钱？");
   });
 });
 
