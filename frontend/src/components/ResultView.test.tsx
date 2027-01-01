@@ -100,15 +100,20 @@ describe("ResultView dynamic rendering", () => {
     expect(screen.getByText(/医疗、用药、法律与安全相关信息请以实物说明或专业人士意见为准/)).toBeInTheDocument();
   });
 
-  it("shows uncertainty for medium and low evidence levels", () => {
+  it("shows uncertainty for medium and low evidence levels and offers retake for low", () => {
     const medium = makeEntry({ result: makeAnalysisResult({ evidenceLevel: "medium" }) });
     const first = renderResult({ entry: medium });
     expect(screen.getByText("部分内容为推断")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重新拍摄" })).not.toBeInTheDocument();
     first.view.unmount();
 
     const low = makeEntry({ id: "low", result: makeAnalysisResult({ evidenceLevel: "low" }) });
-    renderResult({ entry: low });
+    const { onClose } = renderResult({ entry: low });
     expect(screen.getByText("识别不确定，仅供参考")).toBeInTheDocument();
+    const notice = screen.getByRole("complementary", { name: "识别可信度提示" });
+    expect(notice).toHaveTextContent("建议靠近主体、保证光线充足后重新拍摄或换一张照片。");
+    fireEvent.click(within(notice).getByRole("button", { name: "重新拍摄" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("renders a generic scene with only the available fields", () => {

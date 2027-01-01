@@ -199,6 +199,18 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
             <span className={styles.confidence}>AI 自评置信度约 {Math.round(result.sceneConfidence * 100)}%</span>
           </div>
 
+          {result.evidenceLevel === "low" ? (
+            <aside className={styles.evidenceNotice} aria-label="识别可信度提示">
+              <div className={styles.evidenceNoticeBody}>
+                <WarningIcon width={18} height={18} />
+                <p>照片信息不够清晰，识别结果可能不准确。建议靠近主体、保证光线充足后重新拍摄或换一张照片。</p>
+              </div>
+              <button type="button" className={styles.evidenceRetake} onClick={onClose}>
+                重新拍摄
+              </button>
+            </aside>
+          ) : null}
+
           <header className={styles.heading}>
             <h1 className={styles.title}>{result.title}</h1>
             {result.subtitle ? <p className={styles.subtitle}>{result.subtitle}</p> : null}

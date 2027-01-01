@@ -100,6 +100,18 @@ describe("buildAnalyzePrompt", () => {
     expect(ANALYZE_SYSTEM_PROMPT).toContain("Never fabricate");
   });
 
+  it("encodes scene-specific content structures in the playbooks", () => {
+    const prompt = buildAnalyzePrompt(makeContext());
+    expect(prompt).toContain("价格与点餐参考");
+    expect(prompt).toContain("ready-to-eat or needs cooking");
+    expect(prompt).toContain("Recognizing a DIN/NPN, NDC, or other ID number from the package is NOT verification");
+    expect(prompt).toContain("prescription-only (Rx)");
+    expect(prompt).toContain("error codes, fault indicators");
+    expect(prompt).toContain("times, dates, units, arrows");
+    expect(prompt).toContain("Use the section structure and headings of the matched playbook");
+    expect(prompt).toContain("do not fall back to a generic");
+  });
+
   it("asks for the requested target language in all user-facing fields", () => {
     const prompt = buildAnalyzePrompt(makeContext({ targetLanguage: "zh-CN" }));
     expect(prompt).toContain("Simplified Chinese (简体中文)");

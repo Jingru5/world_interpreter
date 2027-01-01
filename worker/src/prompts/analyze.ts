@@ -28,10 +28,10 @@ Field rules:
 - detectedObjects: 1–6 short names of the visible subjects, in the target language.
 - title: concise, specific title in the target language (the dish, product, medicine, exhibit, device, sign, species, or object name). Add "（识别不确定）" when identification is uncertain. Never empty.
 - subtitle: short secondary line — original name, brand, model number, scientific name, or romanization. Use null if not useful.
-- originalText: key visible text in its ORIGINAL language, preserving line breaks. Use null if there is no significant text.
+- originalText: key visible text in its ORIGINAL language, preserving line breaks. Use null if there is no significant text; do not fabricate text.
 - translation: faithful translation of originalText into the target language. Use null when originalText is null.
 - summary: 1–3 sentences answering "what is this and what should I know?".
-- sections: 2–8 objects of { "heading", "content" }, chosen according to the matched playbook and the explanation style. Headings in the target language. Do not include empty sections.
+- sections: 2–8 objects of { "heading", "content" }, chosen according to the matched playbook and the explanation style. Use the section structure and headings of the matched playbook (translated into the target language and adapted to what is visible); do not fall back to a generic "翻译 / 解释" layout. Headings in the target language. Do not include empty sections.
 - warnings: up to 4 short, genuinely important warnings (safety, uncertainty, verification). Use null if none.
 - followUpSuggestions: 2–4 short, specific questions the user might naturally ask next, written in the target language. Use null if not useful.
 - language: "${targetLanguage}".
