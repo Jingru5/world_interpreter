@@ -5,6 +5,7 @@ AI 视觉翻译与场景解读 PWA（V1 MVP + BYOK 自带密钥 + 结果字号�
 - 只有两个主标签：翻译（默认落地页）与设置；相机/预览/分析/结果为固定定位覆盖层，无路由。
 - BYOK（自带 Gemini 密钥）：Worker 不保存任何服务端 AI 密钥，也没有服务端兜底；后端 5 个接口：POST /api/analyze、POST /api/followup、GET /api/verify-key（均要求 `x-gemini-api-key` 请求头）、GET /api/health、GET /api/config。
 - 无账号、无数据库、无云端图片存储、无 KV；设置存 localStorage（`lu.settings.v1`，含个人 `apiKey`、`responseFontSize` 等），历史存浏览器 IndexedDB（最多 30 条）。
+- 已部署：前端 <https://look-understand.pages.dev>（Cloudflare Pages 项目 `look-understand`）· API <https://look-understand-api.<subdomain>.workers.dev>（Worker `look-understand-api`）· 代码 <https://github.com/Jingru5/world_interpreter>（公开）。
 
 ## 记忆地图
 - 技术栈与版本：`mem:tech_stack`

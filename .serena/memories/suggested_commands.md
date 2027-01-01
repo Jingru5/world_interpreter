@@ -23,5 +23,11 @@
 - 检查日志泄漏：在 worker/mock 日志中 `Select-String -SimpleMatch <测试 key>` 必须为 False（日志只出现 `keyOk=true`）。
 
 ## Git / 部署（环境相关）
-- 本机 `gh` 未安装；GitHub 凭据存于 Windows 凭据管理器（`git credential fill` 返回 username `Personal Access Token` + 可用密码）；可通过 GitHub REST API `POST /user/repos` 建仓并 `git push`。
-- Wrangler 已登录（OAuth，账号 `<cloudflare-account-id>`，邮箱 <email>；含 workers/pages write 权限）；现有 Pages 项目 `<other-pages-project>`、`<other-pages-project>`。
+- 本机 `gh` 未安装；GitHub 凭据存于 Windows 凭据管理器（`git credential fill` 返回 username `Personal Access Token` + 可用密码，对应 GitHub 用户 `Jingru5`，token 含 `repo` scope）；可通过 GitHub REST API `POST /user/repos` 建仓并 `git push`。
+- 仓库：`origin` = <https://github.com/Jingru5/world_interpreter>（公开），分支 `main`，`git push -u origin main` 使用凭据管理器自动认证（PowerShell 把 git 的 stderr 进度显示成 NativeCommandError 是噪声，检查 `git status -sb` / `git ls-remote origin`）。提交信息用英文，如 `feat: ...` / `docs: ...`。
+- 线上：Worker `look-understand-api` → <https://look-understand-api.<subdomain>.workers.dev>；Pages 项目 `look-understand` → <https://look-understand.pages.dev>（production branch `main`）。
+- 重部署 Worker：改 `worker/wrangler.toml`（`ALLOWED_ORIGINS` 当前为 `https://look-understand.pages.dev,http://localhost:5173,http://localhost:4173`）后 `npm run deploy:worker`（设 `WRANGLER_HIDE_BANNER=true`、`WRANGLER_SEND_METRICS=false` 减少噪声；部署输出 Worker URL）。
+- 重部署前端：`$env:VITE_API_BASE_URL="https://look-understand-api.<subdomain>.workers.dev"; npm run build -w frontend` 后 `npx wrangler pages deploy frontend/dist --project-name=look-understand --branch=main --commit-dirty=true`（构建时 `VITE_API_BASE_URL` 会被写进 bundle，必须带该环境变量构建；本地 `npm run check` 的 build 无此变量，是给同源/开发代理用的）。
+- Pages 首次创建：`npx wrangler pages project create look-understand --production-branch=main --force`。wrangler 4.177 默认把 `pages project create` 委派给 Workers 并在 monorepo 根目录报 "Cloudflare application detection logic has been run in the root of a workspace"；`--force` 只用于首次直接创建 Pages 项目，之后不要再用。
+- 生产验证：`https://look-understand-api.<subdomain>.workers.dev/api/health`、`/api/config`；带 `Origin: https://look-understand.pages.dev` 的 OPTIONS 预检；无 key 请求应 401 `API_KEY_REQUIRED` 且带 CORS；伪造格式合法 key 调 `GET /api/verify-key` 会到真实 Gemini 并返回 401 `API_KEY_INVALID`（不泄露 key）。生产浏览器冒烟脚本 `%TEMP%\opencode\lu-prod-smoke.mjs`（fake key 测试会留下一条预期的 401 console log）。
+- Wrangler 已登录（OAuth，账号 `<cloudflare-account-id>`，邮箱 <email>；含 workers/pages write 权限）；其他 Pages 项目 `<other-pages-project>`、`<other-pages-project>`。
