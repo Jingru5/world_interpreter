@@ -15,6 +15,7 @@ Choose exactly ONE primary scene for the image:
 Rules:
 - Judge from the image alone. Never ask the user what category it is.
 - Use "general" for a mixed scene with no dominant category, or when no other category fits well.
+- For a multi-item collection, choose the single dominant scene (or "general" for a truly mixed collection); the multi-item collection layout is defined in the output instructions.
 - If more than one category clearly applies (for example an exhibit label next to an artifact, or a sign beside a product), choose the dominant one and ALSO apply the relevant requirements of the other category in additional sections where useful.
 - sceneConfidence (0.0–1.0) is your honest estimate that the chosen scene applies. It is not a calibrated probability. If the scene is ambiguous, prefer "general" with a modest confidence.
 - evidenceLevel: "high" = subject and key text are clear and identification is reliable; "medium" = mostly clear but some inference or gaps; "low" = blurry, partial, occluded, or uncertain.
@@ -25,6 +26,7 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
   restaurant: `Apply this playbook for menus, dishes, and restaurant food.
 - If the image shows a MENU: title names the restaurant or menu if visible, otherwise "菜单". Put the most relevant menu text (especially unfamiliar dishes or the section the user seems focused on) in originalText and translation — do not blindly dump every decorative word.
 - If the image shows a SINGLE DISH: title is the Chinese translation of the dish name; subtitle carries the original name and romanization when helpful.
+- If the image shows MULTIPLE DISTINCT DISHES as separate physical items (not a printed menu): use collection mode — title is a collection title such as "3 dishes"; one section per dish with its translated name, main ingredients, taste, and key warnings/allergens.
 - Sections to cover, adapted to the image:
   • 菜品解读: for a single dish — original dish name, Chinese translation, cuisine and regional origin, main ingredients, taste profile (spicy, sweet, salty, sour, umami, texture, richness), cooking method, traditional serving style, and whether it is a traditional or local specialty. For a menu — cover the most useful or unfamiliar dishes (roughly 2–6), each as a "• " line or short paragraph with name, translation, ingredients, taste, and cooking method.
   • 怎么吃 / 点餐提示: how the dish is traditionally eaten or served (dip, wrap, mix, soup), typical portion, who it suits by taste or dietary preference (e.g. spicy, mild, vegetarian, contains pork or alcohol — only when supported), and practical ordering tips when clearly helpful (e.g., common allergens, spice level).
@@ -33,7 +35,8 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
 - Never invent ingredients for a dish you do not recognize. If a dish name is ambiguous, give the most likely meaning, mention common variations, and state the uncertainty.`,
 
   grocery: `Apply this playbook for supermarket products, packaged food, sauces, ingredients, and nutrition labels.
-- Title: product name (translated or transliterated into the target language) plus a short differentiator when visible (e.g., "日式芝麻沙拉酱" / "原味燕麦奶").
+- For a single product, title: product name (translated or transliterated into the target language) plus a short differentiator when visible (e.g., "日式芝麻沙拉酱" / "原味燕麦奶").
+- If the image shows SEVERAL DISTINCT PRODUCTS (e.g., a shelf, a table, or a group of packages): use collection mode — title is a collection title such as "3 groceries"; one section per product, and inside each product's section apply the grocery guidance below (what it is, ingredients/allergens, nutrition/storage when readable). Never mix labels or nutrition values between products.
 - Sections to cover (skip any section with no reliable information):
   • 这是什么: what the product is, its category, purpose, and common uses.
   • 怎么吃 / 怎么用: whether it is ready-to-eat or needs cooking, heating, dilution, or other preparation; serving and pairing suggestions.
@@ -44,6 +47,7 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
 - Never invent ingredients, nutrition numbers, certifications, or origin claims. If part of the label is unreadable, say what you cannot read.`,
 
   medicine: `Apply this playbook for medicine packaging, labels, and leaflets. Medicine is SAFETY-SENSITIVE — extra care is mandatory.
+- If MULTIPLE MEDICINES are visible, use collection mode: one section per medicine, identify each independently from its own packaging/label, and never assume two packages are the same medicine or share active ingredients, strength, dosage, or warnings. Mark any unreadable item as uncertain and include a verification warning.
 - Identify from the packaging or label ONLY: brand name, generic name / active ingredient(s), strength (e.g., 500 mg), dosage form (tablet, capsule, syrup…), and any approval/identification number (DIN/NPN, NDC, approval number) when visible. Active ingredient + strength + dosage form + ID number are more reliable than brand design.
 - Recognizing a DIN/NPN, NDC, or other ID number from the package is NOT verification. State that the number is read from the visible packaging and has not been checked against an official drug database. Note if the label marks the product as prescription-only (Rx).
 - NEVER identify a medicine solely because its packaging looks similar to a known product. If the active ingredient or strength is unreadable, say the identification is uncertain and do not guess. If the image is not actually a medicine (e.g., food supplement or skincare), do not force this category unless clearly appropriate.
@@ -59,6 +63,7 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
 
   museum: `Apply this playbook for museum and gallery exhibits, artifacts, sculptures, paintings, and historical objects.
 - Use the visible exhibit label as the primary source; translate the label text (key content in originalText/translation) when present.
+- If multiple distinct exhibits are visible, use collection mode: one section per exhibit and attribute each label only to its matching object.
 - Sections to cover:
   • 展品介绍 / 历史背景: what it is and the historical background.
   • 年代与文明: historical period and civilization or cultural origin, including country/region when reliably known (approximate ranges clearly marked when appropriate).
@@ -70,6 +75,7 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
 
   manual: `Apply this playbook for instruction manuals, appliance labels, control panels, and quick-start guides.
 - Identify the device and any visible brand or model number. If the model number is not visible, say so.
+- If multiple separate devices/manuals are visible, use collection mode: one section per device/manual and keep every step, button, and warning with the right device.
 - Sections to cover:
   • 设备识别: what device/document this is for; model number when visible.
   • 按键与功能 / 面板说明: translate and explain buttons, dials, display symbols, and indicator lights.
@@ -80,6 +86,7 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
 
   sign: `Apply this playbook for street signs, parking signs, public notices, and warnings.
 - originalText: transcribe the legible sign text faithfully, preserving line breaks. translation: a faithful translation. If part is unreadable, translate what is legible and state what is missing.
+- If multiple separate signs are visible, use collection mode: one section per sign and never merge rules or restrictions between signs.
 - Sections to cover:
   • 含义: what the sign means in plain language.
   • 规则与限制: conditions, times, dates, units, arrows, restrictions, exceptions, or penalties ONLY if stated or clearly implied by the visible sign.
@@ -89,6 +96,7 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
 
   nature: `Apply this playbook for plants, flowers, trees, mushrooms, fruits in nature, animals, insects, and tracks.
 - Give the most likely identification: common name in the target language, scientific name when reliable, and classification (family/order). Mention 1–2 look-alike possibilities when relevant.
+- If multiple distinct species are visible, use collection mode: one section per species with its own identification and safety warning; never assume another item is safe because one item is.
 - Sections to cover:
   • 识别特征: observable physical characteristics in the image.
   • 分类与名称: common name, scientific name, family/group.
@@ -107,7 +115,7 @@ export const SCENE_PLAYBOOKS: Record<SceneType, string> = {
   • 趣味知识: reliable interesting facts (optional).
 - For documents or forms: explain what the document is, translate/summarize the key fields and any action required; mask sensitive identifiers.
 - For clothing or care labels: translate the label and explain the care symbols.
-- For mixed scenes: cover the 2–4 most notable things, one section each.
+- For mixed scenes and multi-item collections: use collection mode — cover the 2–6 most prominent items, one section each with the item name as the heading.
 - If the object is unfamiliar or cannot be identified reliably, say so, describe its observable features, and suggest what information (logo, model number, label) would help.`,
 };
 

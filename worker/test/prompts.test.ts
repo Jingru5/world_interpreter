@@ -160,6 +160,24 @@ describe("buildAnalyzePrompt", () => {
     expect(ANALYZE_SYSTEM_PROMPT).toContain("up to 4 photos");
     expect(ANALYZE_SYSTEM_PROMPT).toContain("SAME subject");
   });
+
+  it("instructs collection mode for multi-item photos without changing single-subject playbooks", () => {
+    const prompt = buildAnalyzePrompt(makeContext());
+    expect(prompt).toContain("Collection mode");
+    expect(prompt).toContain("one section per item");
+    expect(prompt).toContain("If more than 6 items are visible");
+    expect(prompt).toContain('"3 items"');
+    expect(prompt).toContain('"3 groceries"');
+    expect(prompt).toContain('"mixed items (4)"');
+    expect(prompt).toContain("never merge attributes across items");
+    expect(prompt).toContain("MULTIPLE DISTINCT DISHES");
+    expect(prompt).toContain("SEVERAL DISTINCT PRODUCTS");
+    expect(prompt).toContain("MULTIPLE MEDICINES");
+    expect(prompt).toContain("A printed menu is one document and keeps the normal menu playbook");
+    expect(prompt).toContain("if one photo contains several distinct items, use collection mode");
+    expect(prompt).not.toContain("as one subject in their given order");
+    expect(ANALYZE_SYSTEM_PROMPT).toContain("Multiple items in one photo (COLLECTION MODE)");
+  });
 });
 
 describe("buildStaffMessagePrompt", () => {
@@ -242,5 +260,30 @@ describe("buildFollowupPrompt", () => {
     });
     expect(prompt).not.toContain("Medicine safety (mandatory)");
     expect(prompt).not.toContain("Nature safety (mandatory)");
+  });
+
+  it("keeps multi-item details and item attribution guidance available to follow-ups", () => {
+    const prompt = buildFollowupPrompt({
+      context: makeContext(),
+      previousResult: {
+        ...SAMPLE_ANALYSIS_RESULT,
+        title: "3 items",
+        detectedObjects: ["拉面", "饺子", "可乐"],
+        bottomLine: "三件食物，其中拉面含猪肉、饺子含虾。",
+        keyPoints: ["拉面含猪肉。", "饺子含虾。"],
+        sections: [
+          { heading: "拉面", content: "猪骨汤拉面。" },
+          { heading: "饺子", content: "虾仁饺子。" },
+          { heading: "可乐", content: "普通可乐。" },
+        ],
+      },
+      question: "第二个是什么？",
+    });
+    expect(prompt).toContain('"detectedObjects":["拉面","饺子","可乐"]');
+    expect(prompt).toContain('"bottomLine":"三件食物，其中拉面含猪肉、饺子含虾。"');
+    expect(prompt).toContain('"keyPoints":["拉面含猪肉。","饺子含虾。"]');
+    expect(prompt).toContain("keep each item's facts separate");
+    expect(prompt).toContain("collection mode");
+    expect(FOLLOWUP_SYSTEM_PROMPT).toContain("Multiple items");
   });
 });
