@@ -130,6 +130,8 @@ describe("settings persistence", () => {
       "has spaces 012345678901234567890",
       "bad$chars_012345678901234567890",
       "A".repeat(201),
+      "AQ. has spaces 012345678901234567890",
+      `AQ.${"A".repeat(198)}`,
       42,
       null,
       { key: valid },
@@ -142,6 +144,18 @@ describe("settings persistence", () => {
       // Other valid settings survive even when the stored key is discarded.
       expect(loaded.targetLanguage).toBe("zh-CN");
     }
+  });
+
+  it("keeps new-format AQ. keys (containing a dot) across load and save", () => {
+    const aqKey = "AQ.Ab8RN6FakeKey_0123456789abcdefghijklmnopqrstuvwxyz";
+    const trimmed = loadSettings(
+      memoryStorage({ [SETTINGS_STORAGE_KEY]: JSON.stringify({ apiKey: `  ${aqKey}  ` }) }),
+    );
+    expect(trimmed.apiKey).toBe(aqKey);
+
+    const storage = memoryStorage();
+    saveSettings({ ...createDefaultSettings(), apiKey: aqKey }, storage);
+    expect(loadSettings(storage).apiKey).toBe(aqKey);
   });
 });
 

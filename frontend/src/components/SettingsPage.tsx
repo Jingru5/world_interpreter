@@ -40,7 +40,7 @@ interface StatusNote {
   text: string;
 }
 
-const API_KEY_FORMAT_ERROR = "密钥格式看起来不正确，应为 20–200 位字母、数字、下划线或连字符。";
+const API_KEY_FORMAT_ERROR = "密钥格式看起来不正确，应为 20–200 位字母、数字、点（.）、下划线或连字符。";
 const API_KEY_HELP_URL = "https://aistudio.google.com/apikey";
 
 const STYLE_OPTIONS: { value: ExplanationStyle; label: string; hint: string }[] = [

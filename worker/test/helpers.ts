@@ -2,8 +2,10 @@ import { API_KEY_HEADER, type AnalysisResult, type UserContext } from "@look-und
 import type { Env } from "../src/env";
 import type { Logger } from "../src/utils/logger";
 
-/** Format-valid fake personal API key used by Worker tests. */
+/** Format-valid legacy (`AIza...`) fake personal API key used by Worker tests. */
 export const TEST_API_KEY = "AIzaSyTestKey_0123456789abcdef";
+/** Format-valid new-style (`AQ.`) fake key: 53 chars like Google AI Studio's newer keys. */
+export const TEST_AQ_API_KEY = "AQ.Ab8RN6FakeKey_0123456789abcdefghijklmnopqrstuvwxyz";
 /** Format-invalid key (contains whitespace / unexpected characters). */
 export const TEST_INVALID_API_KEY = "not a valid key $%";
 

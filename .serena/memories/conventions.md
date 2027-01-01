@@ -2,7 +2,7 @@
 
 ## 隐私 / 安全（不可回退）
 - BYOK：用户 Gemini 密钥只保存在本机 `localStorage["lu.settings.v1"].apiKey`；每次请求通过 `x-gemini-api-key` 请求头发给 Worker，Worker 仅用于该次上游 Gemini 调用（`x-goog-api-key`）。密钥**绝不**进入请求体、URL、Cookie、日志、错误信息、`UserContext`、Prompt 或历史；Worker 不保存、不回显；没有服务端兜底密钥（不要恢复 `GEMINI_API_KEY`）。
-- `/api/analyze`、`/api/followup`、`/api/verify-key` 都先读密钥：缺失/空白 → 401 `API_KEY_REQUIRED`；格式不符（`shared/src/apiKey.ts`：20–200 位 `[A-Za-z0-9_-]`）→ 401 `API_KEY_INVALID`；两者都在限流之前且不消耗客户端额度。前端 `requireApiKey` 也会在发请求前本地抛出同名 `ApiClientError`。
+- `/api/analyze`、`/api/followup`、`/api/verify-key` 都先读密钥：缺失/空白 → 401 `API_KEY_REQUIRED`；格式不符（`shared/src/apiKey.ts`：20–200 位 `[A-Za-z0-9_.-]`，点用于 Google AI Studio 新版 `AQ.…` 密钥，同时兼容旧版 `AIza…`；带空格、`*` 等字符仍拒绝）→ 401 `API_KEY_INVALID`；两者都在限流之前且不消耗客户端额度。前端 `requireApiKey` 也会在发请求前本地抛出同名 `ApiClientError`。
 - 上游无效密钥（401/403、`API_KEY_INVALID` 标记、消息匹配 `/API_KEY_INVALID|API key not valid/i`）统一映射 401 `API_KEY_INVALID`；任何上游/错误细节经 `redactSecret(text, secret)` 脱敏。`/api/health` 不泄露密钥或上游细节（只有 `{status:"ok", time}`）。
 - 日志只记 route、requestId、outcome、status、durationMs、token 用量、图片字节数、scene 等元数据；**禁止**记录图片、问题文本、AI 内容、位置、密钥。`UserContext` 永不包含经纬度。
 - Worker 不持久化图片或 AI 结果；历史仅存浏览器 IndexedDB（最多 30 条），设置存 `localStorage["lu.settings.v1"]`。

@@ -7,6 +7,7 @@ import type { VisionProvider } from "../src/ai/VisionProvider";
 import {
   SAMPLE_AI_ANALYSIS,
   TEST_API_KEY,
+  TEST_AQ_API_KEY,
   TEST_INVALID_API_KEY,
   VALID_JPEG_DATA_URL,
   apiKeyHeaders,
@@ -246,7 +247,15 @@ describe("POST /api/analyze", () => {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       createProvider: () => ({ analyze, followup: vi.fn() }) as unknown as VisionProvider,
     });
-    for (const key of ["short", TEST_INVALID_API_KEY, "A".repeat(201), `${TEST_API_KEY}!`]) {
+    for (const key of [
+      "short",
+      TEST_INVALID_API_KEY,
+      "A".repeat(201),
+      `${TEST_API_KEY}!`,
+      "AQ. has spaces 012345678901234567890",
+      `${TEST_AQ_API_KEY.slice(0, 20)}*${TEST_AQ_API_KEY.slice(21)}`,
+      `AQ.${"A".repeat(198)}`,
+    ]) {
       const res = await app.request(
         postJsonRequest("/api/analyze", makeAnalyzeBody(), { [API_KEY_HEADER]: key }),
         undefined,
@@ -259,6 +268,35 @@ describe("POST /api/analyze", () => {
     }
     expect(analyze).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("accepts new-format AQ. keys and forwards them only in the upstream key header", async () => {
+    let captured: { url: string; headers: Record<string, string>; body: string } | undefined;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      captured = {
+        url: String(input),
+        headers: { ...(init?.headers as Record<string, string>) },
+        body: String(init?.body),
+      };
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as typeof fetch;
+    const { logger, text } = createCollectingLogger();
+    const app = createApp({ fetchImpl, logger });
+    const res = await app.request(
+      postJsonRequest("/api/analyze", makeAnalyzeBody(), { [API_KEY_HEADER]: TEST_AQ_API_KEY }),
+      undefined,
+      makeEnv(),
+    );
+    expect(res.status).toBe(200);
+    const raw = await res.text();
+    expect(raw).not.toContain(TEST_AQ_API_KEY);
+    expect(captured?.headers["x-goog-api-key"]).toBe(TEST_AQ_API_KEY);
+    expect(captured?.url).not.toContain(TEST_AQ_API_KEY);
+    expect(captured?.url).not.toContain("Ab8RN6");
+    expect(captured?.body).not.toContain(TEST_AQ_API_KEY);
+    expect(captured?.body).not.toContain("Ab8RN6");
+    expect(text()).not.toContain(TEST_AQ_API_KEY);
+    expect(text()).not.toContain("Ab8RN6");
   });
 
   it("builds a fresh provider per request with that request's key and never echoes it", async () => {
@@ -651,6 +689,32 @@ describe("GET /api/verify-key", () => {
     expect(calls[0]!.init.body).toBeUndefined();
     expect(text()).not.toContain(TEST_API_KEY);
     expect(text()).toContain('"route":"/api/verify-key"');
+  });
+
+  it("verifies new-format AQ. keys (with a dot) and sends them only in the header", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return jsonFetchResponse({ name: "models/gemini-test-model" });
+    }) as typeof fetch;
+    const { logger, text } = createCollectingLogger();
+    const app = createApp({ fetchImpl, logger });
+    const res = await app.request(
+      authGet("/api/verify-key", { [API_KEY_HEADER]: TEST_AQ_API_KEY }),
+      undefined,
+      makeEnv(),
+    );
+    expect(res.status).toBe(200);
+    const raw = await res.text();
+    expect(raw).not.toContain(TEST_AQ_API_KEY);
+    expect(JSON.parse(raw)).toEqual({ ok: true, data: { valid: true } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).not.toContain(TEST_AQ_API_KEY);
+    expect(calls[0]!.url).not.toContain("Ab8RN6");
+    expect((calls[0]!.init.headers as Record<string, string>)["x-goog-api-key"]).toBe(TEST_AQ_API_KEY);
+    expect(calls[0]!.init.body).toBeUndefined();
+    expect(text()).not.toContain(TEST_AQ_API_KEY);
+    expect(text()).not.toContain("Ab8RN6");
   });
 
   it("maps upstream key rejection to 401 API_KEY_INVALID and never leaks the key", async () => {

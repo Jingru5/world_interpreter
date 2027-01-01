@@ -19,6 +19,7 @@ import {
 } from "./api";
 
 const TEST_KEY = "AIzaSyTestKey_0123456789abcdef";
+const AQ_KEY = "AQ.Ab8RN6FakeKey_0123456789abcdefghijklmnopqrstuvwxyz";
 
 function fakeResponse(body: unknown, status = 200): Response {
   return {
@@ -108,7 +109,15 @@ describe("analyzeImage", () => {
 
   it("throws API_KEY_INVALID before fetching when the key format is malformed", async () => {
     const fetchMock = vi.fn();
-    for (const apiKey of ["short", "has spaces 012345678901234567890", "A".repeat(201), "bad$chars_01234567890123456"]) {
+    for (const apiKey of [
+      "short",
+      "has spaces 012345678901234567890",
+      "A".repeat(201),
+      "bad$chars_01234567890123456",
+      "AQ. has spaces 012345678901234567890",
+      `AQ.${"A".repeat(198)}`,
+      `${AQ_KEY.slice(0, 20)}*${AQ_KEY.slice(21)}`,
+    ]) {
       await expect(
         analyzeImage(
           { image: "data:image/jpeg;base64,AAAA", context: makeContext() },
@@ -117,6 +126,19 @@ describe("analyzeImage", () => {
       ).rejects.toMatchObject({ code: "API_KEY_INVALID" });
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts new-format AQ. keys (with a dot) and sends them only in the key header", async () => {
+    const fetchMock = jsonFetch({ ok: true, data: makeAnalysisResult() });
+    const response = await analyzeImage(
+      { image: "data:image/jpeg;base64,AAAA", context: makeContext() },
+      { fetchImpl: fetchMock as unknown as typeof fetch, apiKey: `  ${AQ_KEY}  ` },
+    );
+    expect(response.result.title).toBe("日式豚骨拉面");
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(init?.headers).toMatchObject({ [API_KEY_HEADER]: AQ_KEY });
+    expect(String(url)).not.toContain(AQ_KEY);
+    expect(String(init?.body)).not.toContain(AQ_KEY);
   });
 });
 
@@ -179,6 +201,19 @@ describe("verifyApiKey", () => {
     expect(init?.method).toBe("GET");
     expect(init?.headers).toMatchObject({ [API_KEY_HEADER]: TEST_KEY });
     expect(init?.headers).not.toHaveProperty("Content-Type");
+    expect(init?.body).toBeUndefined();
+  });
+
+  it("accepts new-format AQ. keys and sends them in the header", async () => {
+    const fetchMock = jsonFetch({ ok: true, data: { valid: true } });
+    const result = await verifyApiKey(` ${AQ_KEY}\t`, {
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(result).toEqual({ valid: true });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe("/api/verify-key");
+    expect(init?.method).toBe("GET");
+    expect(init?.headers).toMatchObject({ [API_KEY_HEADER]: AQ_KEY });
     expect(init?.body).toBeUndefined();
   });
 

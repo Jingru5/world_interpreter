@@ -371,6 +371,27 @@ describe("SettingsPage API key", () => {
     expect(screen.getByRole("button", { name: "清除" })).toBeEnabled();
   });
 
+  it("accepts new-format AQ. keys (with a dot) when testing and saving", async () => {
+    const user = userEvent.setup();
+    const aqKey = "AQ.Ab8RN6FakeKey_0123456789abcdefghijklmnopqrstuvwxyz";
+    verifyApiKeyMock.mockResolvedValueOnce({ valid: true });
+    render(<Harness />);
+
+    const input = screen.getByLabelText("Gemini API 密钥") as HTMLInputElement;
+    await user.type(input, aqKey);
+    await user.click(screen.getByRole("button", { name: "测试密钥" }));
+    expect(await screen.findByText("密钥有效。点击「保存」后即可用于分析。")).toBeInTheDocument();
+    expect(verifyApiKeyMock).toHaveBeenCalledWith(aqKey);
+    expect(window.localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("密钥已保存到本机浏览器。")).toBeInTheDocument();
+    expect(storedSettings().apiKey).toBe(aqKey);
+    expect(input.value).toBe(aqKey);
+    expect(screen.getByText("已保存密钥：••••••••wxyz（仅保存在本机浏览器）")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(aqKey);
+  });
+
   it("rejects empty or malformed keys when saving without calling the API", async () => {
     const user = userEvent.setup();
     render(<Harness />);
@@ -381,6 +402,15 @@ describe("SettingsPage API key", () => {
 
     const input = screen.getByLabelText("Gemini API 密钥");
     await user.type(input, "bad key with $ymbols");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "密钥格式看起来不正确，应为 20–200 位字母、数字、点（.）、下划线或连字符。",
+    );
+    expect(window.localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
+    expect(verifyApiKeyMock).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, "AQ.Ab8RN6FakeKey_0123456789*abcdefghijklmnopqrstuvwxyz");
     await user.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("密钥格式看起来不正确");
     expect(window.localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
