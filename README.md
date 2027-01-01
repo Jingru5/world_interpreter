@@ -193,7 +193,7 @@ npm run check   # typecheck + test + build
 
 开发时还使用 **真实 Chrome（headless，390×844 移动视口）+ `wrangler dev` + 本地 mock Gemini 服务** 做过端到端冒烟：无密钥时被前端拦截并引导到设置、保存测试密钥后上传真实 JPEG → 高清模式压缩 → `/api/analyze`（`x-gemini-api-key` 仅出现在请求头）→ 结果页渲染 → 推荐追问 → `/api/followup` → 历史写入 IndexedDB → 关闭并刷新后恢复 → Service Worker 激活并预缓存应用外壳；控制台无错误。同时验证了缺少密钥返回 401 `API_KEY_REQUIRED`、格式错误返回 401 `API_KEY_INVALID`、`/api/verify-key` 返回 `{ valid: true }`、CORS 预检允许 `x-gemini-api-key`、超过客户端每分钟限额返回 429 与 `retryAfterSeconds`，以及 Worker 日志中不出现密钥。
 
-**未验证项**：由于开发环境没有可用的 Gemini API Key，未对真实的 Google Gemini 接口发起在线请求；上线后请在「设置 → AI 密钥」填入真实 Key 并点击「测试密钥」，再用一次识别确认模型名称（`GEMINI_MODEL`）在账号下可用。英文界面与 `targetLanguage=en` 的请求链路已用线上构建、真实 Chrome 390×844 和伪造密钥（触发 Worker 的 `API_KEY_INVALID` 英文错误页）验证；真实 Gemini 的英文输出质量待在真实密钥下实测。默认思考强度为 `medium`（用户在真实使用中对比 `low` 与 `medium` 后更偏好 `medium` 的回答质量；如遇到超时或延迟可改回 `low`）。多物品合集模式的 Prompt 已由单测覆盖，但真实 Gemini 对多物品照片的合集输出效果仍需用真实密钥实测确认。
+**真实密钥验证情况**：开发环境没有可用的 Gemini API Key，因此线上真实 Gemini 请求由用户使用自己的密钥验证。用户已在实际使用中确认功能运行正常（包括结论先行结果页、多图拍摄、店员沟通卡与朗读、统一界面/翻译语言），多物品合集模式实测效果满意；思考强度在真实对比 `low` 与 `medium` 后选定 `medium`（如遇到超时或延迟可改回 `low`）。新部署时仍建议在「设置 → AI 密钥」填入 Key 并点击「测试密钥」确认 `GEMINI_MODEL` 在账号下可用。英文界面与 `targetLanguage=en` 的请求链路已用线上构建、真实 Chrome 390×844 和伪造密钥（触发 Worker 的 `API_KEY_INVALID` 英文错误页）验证；真实 Gemini 的英文输出质量仍建议在需要英文结果时实测确认。
 
 ## 已知限制
 
