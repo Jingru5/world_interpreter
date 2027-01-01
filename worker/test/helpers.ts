@@ -185,7 +185,7 @@ export function jsonFetchResponse(body: unknown, status = 200, headers: Record<s
 export function makeEnv(overrides: Partial<Env> = {}): Env {
   return {
     GEMINI_MODEL: "gemini-test-model",
-    GEMINI_THINKING_LEVEL: "low",
+    GEMINI_THINKING_LEVEL: "medium",
     ...overrides,
   };
 }

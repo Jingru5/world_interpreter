@@ -18,7 +18,7 @@ describe("loadConfig", () => {
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
     ]);
-    expect(config.geminiThinkingLevel).toBe("low");
+    expect(config.geminiThinkingLevel).toBe("medium");
     expect(config.geminiApiBaseUrl).toBe(DEFAULT_GEMINI_BASE_URL);
     expect(config.clientRateLimitPerMinute).toBe(8);
     expect(config.maxImageBytes).toBe(3_000_000);
@@ -113,7 +113,7 @@ describe("loadConfig", () => {
     expect(loadConfig({ GEMINI_THINKING_LEVEL: "none" }).geminiThinkingLevel).toBe("");
     expect(loadConfig({ GEMINI_THINKING_LEVEL: "HIGH" }).geminiThinkingLevel).toBe("high");
     expect(loadConfig({ GEMINI_THINKING_LEVEL: "medium" }).geminiThinkingLevel).toBe("medium");
-    expect(loadConfig({ GEMINI_THINKING_LEVEL: "extreme" }).geminiThinkingLevel).toBe("low");
+    expect(loadConfig({ GEMINI_THINKING_LEVEL: "extreme" }).geminiThinkingLevel).toBe("medium");
   });
 });
 
