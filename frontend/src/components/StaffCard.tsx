@@ -20,6 +20,7 @@ interface CardOption {
   key: string;
   label: string;
   text: string;
+  translation: string;
   languageCode: string;
   languageName: string;
 }
@@ -45,6 +46,7 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
         key: "greeting",
         label: "先说明来意",
         text: card.greeting,
+        translation: card.greetingTranslation || "先向对方说明来意，请对方帮忙。",
         languageCode: card.languageCode,
         languageName: card.languageName,
       },
@@ -52,6 +54,7 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
         key: `phrase-${index}`,
         label: phrase.label,
         text: phrase.text,
+        translation: phrase.translation || phrase.label,
         languageCode: card.languageCode,
         languageName: card.languageName,
       })),
@@ -104,6 +107,7 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
           key,
           label: `我的问题：${shortLabel}`,
           text: translation.localText,
+          translation: message,
           languageCode: translation.languageCode,
           languageName: translation.languageName,
         },
@@ -171,6 +175,10 @@ export function StaffCard({ result, apiKey, getContext, maxQuestionLength, onClo
           <div className={styles.card} lang={selected.languageCode}>
             <p className={styles.cardLabel}>{selected.label}</p>
             <p className={styles.cardText}>{selected.text}</p>
+            <div className={styles.cardTranslation} lang="zh-CN">
+              <span className={styles.cardTranslationLabel}>中文意思</span>
+              <p>{selected.translation}</p>
+            </div>
           </div>
 
           {supported ? (

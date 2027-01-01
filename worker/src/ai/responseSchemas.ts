@@ -39,6 +39,7 @@ export const geminiAnalysisResponseSchema = {
         languageCode: { type: "STRING" },
         languageName: { type: "STRING" },
         greeting: { type: "STRING" },
+        greetingTranslation: { type: "STRING" },
         phrases: {
           type: "ARRAY",
           items: {
@@ -46,14 +47,15 @@ export const geminiAnalysisResponseSchema = {
             properties: {
               label: { type: "STRING" },
               text: { type: "STRING" },
+              translation: { type: "STRING" },
             },
-            required: ["label", "text"],
-            propertyOrdering: ["label", "text"],
+            required: ["label", "text", "translation"],
+            propertyOrdering: ["label", "text", "translation"],
           },
         },
       },
-      required: ["languageCode", "languageName", "greeting", "phrases"],
-      propertyOrdering: ["languageCode", "languageName", "greeting", "phrases"],
+      required: ["languageCode", "languageName", "greeting", "greetingTranslation", "phrases"],
+      propertyOrdering: ["languageCode", "languageName", "greeting", "greetingTranslation", "phrases"],
     },
     language: { type: "STRING" },
     unableToIdentify: { type: "BOOLEAN" },

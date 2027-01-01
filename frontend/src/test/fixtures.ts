@@ -24,9 +24,10 @@ export function makeAnalysisResult(overrides: Partial<AnalysisResult> = {}): Ana
       languageCode: "ja-JP",
       languageName: "日语",
       greeting: "すみません、翻訳アプリを使っています。少しお手伝いいただけますか？",
+      greetingTranslation: "不好意思，我正在使用翻译应用。能请您帮个忙吗？",
       phrases: [
-        { label: "问是否含猪肉", text: "この料理に豚肉は入っていますか？" },
-        { label: "问推荐菜", text: "おすすめのメニューは何ですか？" },
+        { label: "问是否含猪肉", text: "この料理に豚肉は入っていますか？", translation: "这道菜里有猪肉吗？" },
+        { label: "问推荐菜", text: "おすすめのメニューは何ですか？", translation: "您推荐哪道菜？" },
       ],
     },
     language: "zh-CN",

@@ -27,12 +27,15 @@ export interface StaffPhrase {
   label: string;
   /** Natural local-language sentence to show and read aloud. */
   text: string;
+  /** Full Chinese translation of `text` so the user knows exactly what they are showing. */
+  translation?: string;
 }
 
 /**
  * Local-language communication card generated with an analysis so the user can show or
  * read a phrase to staff without typing. All `text` / `greeting` fields are in the local
- * language; `languageName` and `label` are in the target (Chinese) language.
+ * language; `languageName`, `label`, and the translation fields are in the target (Chinese)
+ * language.
  */
 export interface StaffCard {
   /** BCP-47 language tag for speech synthesis (e.g. en-US, ja-JP). */
@@ -41,6 +44,8 @@ export interface StaffCard {
   languageName: string;
   /** Short polite opening in the local language. */
   greeting: string;
+  /** Full Chinese translation of `greeting`. */
+  greetingTranslation?: string;
   /** 2–4 scene-specific phrases in the local language. */
   phrases: StaffPhrase[];
 }

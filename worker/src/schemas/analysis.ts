@@ -51,6 +51,7 @@ const aiSectionSchema = z.object({
 const aiStaffPhraseSchema = z.object({
   label: z.string().trim().max(70).default(""),
   text: z.string().trim().max(300).default(""),
+  translation: z.string().trim().max(300).default(""),
 });
 
 const aiStaffCardSchema = z
@@ -58,6 +59,7 @@ const aiStaffCardSchema = z
     languageCode: z.string().trim().min(2).max(24),
     languageName: z.string().trim().min(1).max(40),
     greeting: z.string().trim().min(1).max(300),
+    greetingTranslation: z.string().trim().max(300).default(""),
     phrases: z.array(aiStaffPhraseSchema).max(6).default([]),
   })
   .nullable()
@@ -89,8 +91,18 @@ function normalizeLanguageCode(raw: string): string {
 function sanitizeStaffCard(card: z.infer<typeof aiStaffCardSchema>): StaffCard | undefined {
   if (!card) return undefined;
   const greeting = card.greeting.trim().slice(0, 300);
+  const greetingTranslation = card.greetingTranslation.trim().slice(0, 300);
   const phrases = card.phrases
-    .map((phrase) => ({ label: phrase.label.trim().slice(0, 70), text: phrase.text.trim().slice(0, 300) }))
+    .map((phrase) => {
+      const label = phrase.label.trim().slice(0, 70);
+      const text = phrase.text.trim().slice(0, 300);
+      const translation = phrase.translation.trim().slice(0, 300);
+      return {
+        label,
+        text,
+        translation: translation || label,
+      };
+    })
     .filter((phrase) => phrase.label.length > 0 && phrase.text.length > 0)
     .slice(0, 4);
   const languageName = card.languageName.trim().slice(0, 40);
@@ -99,6 +111,7 @@ function sanitizeStaffCard(card: z.infer<typeof aiStaffCardSchema>): StaffCard |
     languageCode: normalizeLanguageCode(card.languageCode),
     languageName,
     greeting,
+    greetingTranslation: greetingTranslation || "先向对方说明来意，请对方帮忙。",
     phrases,
   };
 }
@@ -146,11 +159,13 @@ const storedStaffCardSchema = z.object({
   languageCode: z.string().trim().min(2).max(24),
   languageName: z.string().trim().min(1).max(40),
   greeting: z.string().trim().min(1).max(300),
+  greetingTranslation: z.string().trim().min(1).max(300).optional(),
   phrases: z
     .array(
       z.object({
         label: z.string().trim().min(1).max(70),
         text: z.string().trim().min(1).max(300),
+        translation: z.string().trim().min(1).max(300).optional(),
       }),
     )
     .max(6),

@@ -90,13 +90,36 @@ describe("StaffCard communication card", () => {
 
     const dialog = screen.getByRole("dialog", { name: "给店员看" });
     expect(within(dialog).getByText(/翻訳アプリを使っています/)).toBeInTheDocument();
+    expect(within(dialog).getByText("不好意思，我正在使用翻译应用。能请您帮个忙吗？")).toBeInTheDocument();
     const group = within(dialog).getByRole("group", { name: "选择要展示的句子" });
     expect(within(group).getByRole("button", { name: "先说明来意" })).toHaveAttribute("aria-pressed", "true");
 
     await user.click(within(group).getByRole("button", { name: "问是否含猪肉" }));
     expect(within(dialog).getByText("この料理に豚肉は入っていますか？")).toBeInTheDocument();
+    expect(within(dialog).getByText("这道菜里有猪肉吗？")).toBeInTheDocument();
     expect(within(group).getByRole("button", { name: "问是否含猪肉" })).toHaveAttribute("aria-pressed", "true");
     expect(within(dialog).queryByText(/翻訳アプリを使っています/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("不好意思，我正在使用翻译应用。能请您帮个忙吗？")).not.toBeInTheDocument();
+  });
+
+  it("falls back to short labels when an older saved staff card has no full translations", async () => {
+    const user = userEvent.setup();
+    renderCard({
+      result: makeAnalysisResult({
+        staffCard: {
+          languageCode: "en-US",
+          languageName: "英语",
+          greeting: "Hello, could you help me?",
+          phrases: [{ label: "问价格", text: "How much is this?" }],
+        },
+      }),
+    });
+    const dialog = screen.getByRole("dialog", { name: "给店员看" });
+    expect(within(dialog).getByText("先向对方说明来意，请对方帮忙。")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "问价格" }));
+    expect(within(dialog).getByText("How much is this?")).toBeInTheDocument();
+    // Old cards without a full translation show the short label as both the heading and translation.
+    expect(within(dialog).getAllByText("问价格", { selector: "p" })).toHaveLength(2);
   });
 
   it("translates a short Chinese message into a large local-language card and counts the AI request", async () => {
@@ -132,6 +155,7 @@ describe("StaffCard communication card", () => {
       "lang",
       "en-US",
     );
+    expect(screen.getByText("我对花生过敏，请确认这道菜不含花生。")).toBeInTheDocument();
     expect(screen.getAllByText("英语").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /我的问题：我对花生过敏，请确认这道…/ })).toHaveAttribute(
       "aria-pressed",
@@ -192,6 +216,8 @@ describe("StaffCard communication card", () => {
     await user.type(screen.getByRole("textbox", { name: "输入想对店员说的话" }), "这个含花生吗？");
     await user.click(screen.getByRole("button", { name: "生成沟通卡" }));
     await screen.findByText("Does this contain peanuts?");
+
+    expect(screen.getByText("这个含花生吗？")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "朗读（英语）" }));
     expect(harness.spoken).toHaveLength(1);

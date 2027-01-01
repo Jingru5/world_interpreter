@@ -130,7 +130,10 @@ describe("buildAnalyzePrompt", () => {
     expect(prompt).toContain("- staffCard:");
     expect(prompt).toContain("BCP-47");
     expect(prompt).toContain("greeting");
+    expect(prompt).toContain("greetingTranslation");
     expect(prompt).toContain("phrases");
+    expect(prompt).toContain('{ "label", "text", "translation" }');
+    expect(prompt).toContain("complete, faithful translation of text");
     expect(prompt).toContain("attached image(s)");
     expect(ANALYZE_SYSTEM_PROMPT).toContain("up to 4 photos");
     expect(ANALYZE_SYSTEM_PROMPT).toContain("SAME subject");
@@ -147,7 +150,8 @@ describe("buildStaffMessagePrompt", () => {
           languageCode: "ja-JP",
           languageName: "日语",
           greeting: "すみません",
-          phrases: [{ label: "问推荐", text: "おすすめは？" }],
+          greetingTranslation: "不好意思",
+          phrases: [{ label: "问推荐", text: "おすすめは？", translation: "您推荐什么？" }],
         },
       },
       message: "我对花生过敏，请确认这道菜不含花生。",

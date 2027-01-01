@@ -43,27 +43,29 @@ describe("aiAnalysisSchema", () => {
       languageCode: "ja-JP",
       languageName: "日语",
       greeting: "すみません、翻訳アプリを使っています。少しお手伝いいただけますか？",
+      greetingTranslation: "不好意思，我正在使用翻译应用。能请您帮个忙吗？",
       phrases: [
-        { label: "问是否含猪肉", text: "この料理に豚肉は入っていますか？" },
-        { label: "问推荐菜", text: "おすすめのメニューは何ですか？" },
+        { label: "问是否含猪肉", text: "この料理に豚肉は入っていますか？", translation: "这道菜里有猪肉吗？" },
+        { label: "问推荐菜", text: "おすすめのメニューは何ですか？", translation: "您推荐哪道菜？" },
       ],
     });
   });
 
-  it("sanitizes the staff card (language code, phrase count, empty phrases)", () => {
+  it("sanitizes the staff card (language code, translations, phrase count, empty phrases)", () => {
     const seen = aiAnalysisSchema.safeParse({
       ...SAMPLE_AI_ANALYSIS,
       staffCard: {
         languageCode: "English",
         languageName: " 英语 ",
         greeting: " Hello ",
+        greetingTranslation: " 你好 ",
         phrases: [
-          { label: "问价格", text: " How much is this? " },
-          { label: "空", text: "   " },
-          { label: "问位置", text: "Where can I find it?" },
-          { label: "三", text: "Third" },
-          { label: "四", text: "Fourth" },
-          { label: "五", text: "Fifth" },
+          { label: "问价格", text: " How much is this? ", translation: " 这个多少钱？ " },
+          { label: "空", text: "   ", translation: "空" },
+          { label: "问位置", text: "Where can I find it?", translation: "" },
+          { label: "三", text: "Third", translation: "第三" },
+          { label: "四", text: "Fourth", translation: "第四" },
+          { label: "五", text: "Fifth", translation: "第五" },
         ],
       },
     });
@@ -73,11 +75,12 @@ describe("aiAnalysisSchema", () => {
     expect(result.staffCard?.languageCode).toBe("en-US");
     expect(result.staffCard?.languageName).toBe("英语");
     expect(result.staffCard?.greeting).toBe("Hello");
+    expect(result.staffCard?.greetingTranslation).toBe("你好");
     expect(result.staffCard?.phrases).toEqual([
-      { label: "问价格", text: "How much is this?" },
-      { label: "问位置", text: "Where can I find it?" },
-      { label: "三", text: "Third" },
-      { label: "四", text: "Fourth" },
+      { label: "问价格", text: "How much is this?", translation: "这个多少钱？" },
+      { label: "问位置", text: "Where can I find it?", translation: "问位置" },
+      { label: "三", text: "Third", translation: "第三" },
+      { label: "四", text: "Fourth", translation: "第四" },
     ]);
 
     const emptyPhrases = aiAnalysisSchema.safeParse({
@@ -86,6 +89,22 @@ describe("aiAnalysisSchema", () => {
     });
     expect(emptyPhrases.success).toBe(true);
     if (emptyPhrases.success) expect(toAnalysisResult(emptyPhrases.data, "zh-CN").staffCard).toBeUndefined();
+
+    const missingTranslations = aiAnalysisSchema.safeParse({
+      ...SAMPLE_AI_ANALYSIS,
+      staffCard: {
+        languageCode: "en-US",
+        languageName: "英语",
+        greeting: "Hello",
+        phrases: [{ label: "问价格", text: "How much?" }],
+      },
+    });
+    expect(missingTranslations.success).toBe(true);
+    if (missingTranslations.success) {
+      const mapped = toAnalysisResult(missingTranslations.data, "zh-CN").staffCard;
+      expect(mapped?.greetingTranslation).toBe("先向对方说明来意，请对方帮忙。");
+      expect(mapped?.phrases[0]?.translation).toBe("问价格");
+    }
   });
 
   it("normalizes confidence given as a percentage and rounds to two decimals", () => {
