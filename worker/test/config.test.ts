@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_GEMINI_BASE_URL,
-  DEFAULT_GEMINI_FALLBACK_MODEL,
+  DEFAULT_GEMINI_FALLBACK_MODELS,
   DEFAULT_GEMINI_MODEL,
   isOriginAllowed,
   loadConfig,
@@ -12,8 +12,12 @@ describe("loadConfig", () => {
   it("uses documented defaults when env vars are absent", () => {
     const config = loadConfig({});
     expect(config.geminiModel).toBe(DEFAULT_GEMINI_MODEL);
-    expect(config.geminiFallbackModel).toBe(DEFAULT_GEMINI_FALLBACK_MODEL);
-    expect(config.geminiFallbackModel).toBe("gemini-3.6-flash");
+    expect(config.geminiFallbackModels).toEqual([...DEFAULT_GEMINI_FALLBACK_MODELS]);
+    expect(config.geminiFallbackModels).toEqual([
+      "gemini-3.6-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+    ]);
     expect(config.geminiThinkingLevel).toBe("low");
     expect(config.geminiApiBaseUrl).toBe(DEFAULT_GEMINI_BASE_URL);
     expect(config.clientRateLimitPerMinute).toBe(8);
@@ -30,7 +34,7 @@ describe("loadConfig", () => {
     const config = loadConfig(
       makeEnv({
         GEMINI_MODEL: "gemini-custom",
-        GEMINI_FALLBACK_MODEL: "gemini-backup",
+        GEMINI_FALLBACK_MODELS: "gemini-backup-a, gemini-backup-b",
         GEMINI_THINKING_LEVEL: "high",
         GEMINI_API_BASE_URL: "https://proxy.example.com/",
         CLIENT_RATE_LIMIT_PER_MINUTE: "5",
@@ -40,7 +44,7 @@ describe("loadConfig", () => {
       }),
     );
     expect(config.geminiModel).toBe("gemini-custom");
-    expect(config.geminiFallbackModel).toBe("gemini-backup");
+    expect(config.geminiFallbackModels).toEqual(["gemini-backup-a", "gemini-backup-b"]);
     expect(config.geminiThinkingLevel).toBe("high");
     expect(config.geminiApiBaseUrl).toBe("https://proxy.example.com");
     expect(config.clientRateLimitPerMinute).toBe(5);
@@ -66,17 +70,42 @@ describe("loadConfig", () => {
     expect(clampedLow.clientRateLimitPerMinute).toBe(1);
   });
 
-  it("disables the fallback model when configured off or equal to the primary model", () => {
-    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "" }).geminiFallbackModel).toBe("");
-    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "off" }).geminiFallbackModel).toBe("");
-    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "NONE" }).geminiFallbackModel).toBe("");
-    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "false" }).geminiFallbackModel).toBe("");
+  it("parses fallback model lists and disables them when configured off", () => {
+    expect(loadConfig({ GEMINI_FALLBACK_MODELS: "" }).geminiFallbackModels).toEqual([]);
+    expect(loadConfig({ GEMINI_FALLBACK_MODELS: "off" }).geminiFallbackModels).toEqual([]);
+    expect(loadConfig({ GEMINI_FALLBACK_MODELS: "NONE" }).geminiFallbackModels).toEqual([]);
+    expect(loadConfig({ GEMINI_FALLBACK_MODELS: "false" }).geminiFallbackModels).toEqual([]);
     expect(
-      loadConfig({ GEMINI_MODEL: "gemini-3.6-flash", GEMINI_FALLBACK_MODEL: "gemini-3.6-flash" })
-        .geminiFallbackModel,
-    ).toBe("");
-    // Primary already equals the default fallback model: no duplicate fallback.
-    expect(loadConfig({ GEMINI_MODEL: "gemini-3.6-flash" }).geminiFallbackModel).toBe("");
+      loadConfig({
+        GEMINI_MODEL: "gemini-primary",
+        GEMINI_FALLBACK_MODELS: " gemini-a, ,gemini-primary,gemini-b,gemini-a,off,gemini-c ",
+      }).geminiFallbackModels,
+    ).toEqual(["gemini-a", "gemini-b", "gemini-c"]);
+    expect(
+      loadConfig({
+        GEMINI_MODEL: "gemini-primary",
+        GEMINI_FALLBACK_MODELS: Array.from({ length: 12 }, (_, index) => `gemini-${index}`).join(","),
+      }).geminiFallbackModels,
+    ).toHaveLength(8);
+    // Primary already equals the first default fallback model: skip it and keep the rest.
+    expect(loadConfig({ GEMINI_MODEL: "gemini-3.6-flash" }).geminiFallbackModels).toEqual([
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+    ]);
+  });
+
+  it("supports the legacy single fallback variable when the list variable is absent", () => {
+    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "gemini-backup" }).geminiFallbackModels).toEqual([
+      "gemini-backup",
+    ]);
+    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "" }).geminiFallbackModels).toEqual([]);
+    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "off" }).geminiFallbackModels).toEqual([]);
+    expect(
+      loadConfig({
+        GEMINI_FALLBACK_MODELS: "gemini-new",
+        GEMINI_FALLBACK_MODEL: "gemini-old",
+      }).geminiFallbackModels,
+    ).toEqual(["gemini-new"]);
   });
 
   it("parses thinking level aliases", () => {

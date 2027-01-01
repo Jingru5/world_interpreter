@@ -34,14 +34,14 @@ export interface GeminiVisionProviderOptions {
   apiKey: string;
   model: string;
   /**
-   * Optional backup model tried once when the primary model is unavailable
-   * (HTTP 404/408/429/5xx or network failure). Empty/undefined disables fallback.
+   * Ordered fallback models tried once each, in order, when the primary model is unavailable
+   * (HTTP 404/408/429/5xx or network failure). Entries equal to `model` or duplicated are ignored.
    */
-  fallbackModel?: string;
+  fallbackModels?: string[];
   /** "minimal" | "low" | "medium" | "high"; empty/undefined omits thinkingConfig. */
   thinkingLevel?: string;
   baseUrl?: string;
-  /** Total timeout budget shared by all attempts and the backup model. */
+  /** Total timeout budget shared by all attempts and fallback models. */
   timeoutMs?: number;
   maxAttempts?: number;
   retryDelayMs?: number;
@@ -163,7 +163,7 @@ function summarizeIssues(error: { issues: Array<{ path: PropertyKey[]; message: 
 export class GeminiVisionProvider implements VisionProvider {
   private readonly apiKey: string;
   private readonly model: string;
-  private readonly fallbackModel: string;
+  private readonly fallbackModels: string[];
   private readonly thinkingLevel: string;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
@@ -177,8 +177,15 @@ export class GeminiVisionProvider implements VisionProvider {
   constructor(options: GeminiVisionProviderOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
-    const fallbackModel = options.fallbackModel?.trim() ?? "";
-    this.fallbackModel = fallbackModel && fallbackModel !== this.model ? fallbackModel : "";
+    const seenModels = new Set([this.model]);
+    const fallbackModels: string[] = [];
+    for (const candidate of options.fallbackModels ?? []) {
+      const model = candidate.trim();
+      if (!model || seenModels.has(model)) continue;
+      seenModels.add(model);
+      fallbackModels.push(model);
+    }
+    this.fallbackModels = fallbackModels;
     this.thinkingLevel = options.thinkingLevel?.trim() ?? "";
     this.baseUrl = (options.baseUrl ?? DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -267,8 +274,8 @@ export class GeminiVisionProvider implements VisionProvider {
 
     const startedAt = this.now();
     const deadline = startedAt + this.timeoutMs;
-    const models = this.fallbackModel ? [this.model, this.fallbackModel] : [this.model];
-    let primaryError: VisionProviderError | undefined;
+    const models = [this.model, ...this.fallbackModels];
+    const failures: Array<{ model: string; error: VisionProviderError }> = [];
 
     for (let index = 0; index < models.length; index += 1) {
       const model = models[index]!;
@@ -285,33 +292,48 @@ export class GeminiVisionProvider implements VisionProvider {
         return { raw };
       } catch (error) {
         if (!(error instanceof VisionProviderError)) throw error;
-        if (!isFallback && models.length > 1 && isModelAvailabilityError(error)) {
-          primaryError = error;
+        failures.push({ model, error });
+        const hasMoreModels = index < models.length - 1;
+        if (hasMoreModels && isModelAvailabilityError(error)) {
           continue;
         }
-        if (isFallback && primaryError) {
-          const detail = redactSecret(
-            `primary ${this.model}: ${primaryError.upstreamDetail ?? primaryError.code}; ` +
-              `fallback ${model}: ${error.upstreamDetail ?? error.code}`,
-            this.apiKey,
-          ).slice(0, 600);
-          throw new VisionProviderError(error.code, error.message, {
-            upstreamStatus: error.upstreamStatus,
-            upstreamDetail: detail,
-            retryAfterSeconds: error.retryAfterSeconds,
-            cause: error.cause,
-          });
+        if (failures.length > 1) {
+          throw this.aggregateFailure(failures);
         }
         throw error;
       }
     }
 
+    const lastFailure = failures[failures.length - 1];
     throw (
-      primaryError ??
+      lastFailure?.error ??
       new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
         upstreamDetail: "Gemini request failed without a response",
       })
     );
+  }
+
+  /** Combines every attempt into internal diagnostics while preserving the final error outcome. */
+  private aggregateFailure(
+    failures: Array<{ model: string; error: VisionProviderError }>,
+  ): VisionProviderError {
+    const last = failures[failures.length - 1]!.error;
+    const detail = redactSecret(
+      failures
+        .map(({ model, error }, index) => {
+          const label = index === 0 ? "primary" : "fallback";
+          const reason = error.upstreamDetail ?? error.code;
+          return `${label} ${model}: ${reason.slice(0, 220)}`;
+        })
+        .join("; "),
+      this.apiKey,
+    ).slice(0, 1000);
+    return new VisionProviderError(last.code, last.message, {
+      upstreamStatus: last.upstreamStatus,
+      upstreamDetail: detail,
+      retryAfterSeconds: last.retryAfterSeconds,
+      cause: last.cause,
+    });
   }
 
   private async callModel(options: {

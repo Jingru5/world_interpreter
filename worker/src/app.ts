@@ -126,7 +126,7 @@ export function createApp(options: AppOptions = {}) {
     return new GeminiVisionProvider({
       apiKey,
       model: config.geminiModel,
-      fallbackModel: config.geminiFallbackModel,
+      fallbackModels: config.geminiFallbackModels,
       thinkingLevel: config.geminiThinkingLevel,
       baseUrl: config.geminiApiBaseUrl,
       timeoutMs: config.requestTimeoutMs,

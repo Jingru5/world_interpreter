@@ -382,7 +382,7 @@ describe("GeminiVisionProvider.analyze", () => {
 });
 
 describe("GeminiVisionProvider fallback model", () => {
-  const fallbackOptions = { fallbackModel: "gemini-backup" };
+  const fallbackOptions = { fallbackModels: ["gemini-backup"] };
 
   it("falls back to the backup model when the primary stays overloaded (503)", async () => {
     const calls: Array<{ url: string; headers: Record<string, string> }> = [];
@@ -656,6 +656,200 @@ describe("GeminiVisionProvider fallback model", () => {
     expect(slowFetch).toHaveBeenCalledTimes(1);
   });
 
+  it("tries multiple fallbacks in order and records the model that finally succeeds", async () => {
+    const calls: string[] = [];
+    const usages: GeminiUsage[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("gemini-test-model") || url.includes("gemini-backup-1")) {
+        return jsonFetchResponse(
+          {
+            error: {
+              code: 429,
+              message: "You exceeded your current quota",
+              status: "RESOURCE_EXHAUSTED",
+              details: [
+                {
+                  "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                  violations: [{ quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" }],
+                },
+              ],
+            },
+          },
+          429,
+        );
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    });
+    const provider = createProvider(fetchImpl as unknown as typeof fetch, {
+      fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
+      onUsage: (usage) => usages.push(usage),
+    });
+    const result = await provider.analyze({
+      image: VALID_JPEG_DATA_URL,
+      context: makeContext(),
+      language: "zh-CN",
+    });
+
+    expect(result.title).toBe("豚骨拉面");
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-test-model:generateContent",
+      "gemini-backup-1:generateContent",
+      "gemini-backup-2:generateContent",
+    ]);
+    expect(usages).toHaveLength(1);
+    expect(usages[0]!.model).toBe("gemini-backup-2");
+  });
+
+  it("continues through overloaded fallbacks until a later model succeeds", async () => {
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("gemini-backup-2")) {
+        return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+      }
+      return jsonFetchResponse(
+        { error: { code: 503, message: "high demand", status: "UNAVAILABLE" } },
+        503,
+      );
+    });
+    const result = await createProvider(fetchImpl as unknown as typeof fetch, {
+      fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
+      sleep: async () => undefined,
+    }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+
+    expect(result.title).toBe("豚骨拉面");
+    // Primary gets 2 attempts; each fallback is tried once.
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-test-model:generateContent",
+      "gemini-test-model:generateContent",
+      "gemini-backup-1:generateContent",
+      "gemini-backup-2:generateContent",
+    ]);
+  });
+
+  it("does not try later fallbacks after a non-availability error on an earlier fallback", async () => {
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("gemini-test-model")) {
+        return jsonFetchResponse({ error: { message: "overloaded", status: "UNAVAILABLE" } }, 503);
+      }
+      if (url.includes("gemini-backup-1")) {
+        return jsonFetchResponse(
+          { error: { code: 400, message: "Invalid image payload", status: "INVALID_ARGUMENT" } },
+          400,
+        );
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    });
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch, {
+        fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
+      }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+    );
+
+    expect(error.code).toBe("AI_UNAVAILABLE");
+    expect(error.upstreamStatus).toBe(400);
+    expect(error.upstreamDetail).toContain("primary gemini-test-model");
+    expect(error.upstreamDetail).toContain("fallback gemini-backup-1");
+    expect(error.upstreamDetail).not.toContain("gemini-backup-2");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("aggregates every failed model into diagnostics when the whole chain fails", async () => {
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("gemini-backup-1")) {
+        return jsonFetchResponse(
+          { error: { code: 503, message: "high demand", status: "UNAVAILABLE" } },
+          503,
+        );
+      }
+      if (url.includes("gemini-backup-2")) {
+        return jsonFetchResponse(
+          {
+            error: {
+              code: 429,
+              message: "You exceeded your current quota",
+              status: "RESOURCE_EXHAUSTED",
+              details: [
+                {
+                  "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                  violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+                },
+              ],
+            },
+          },
+          429,
+          { "retry-after": "5" },
+        );
+      }
+      return jsonFetchResponse(
+        {
+          error: {
+            code: 429,
+            message: "Quota exceeded per minute",
+            status: "RESOURCE_EXHAUSTED",
+            details: [
+              {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                violations: [{ quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" }],
+              },
+            ],
+          },
+        },
+        429,
+      );
+    });
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch, {
+        fallbackModels: ["gemini-backup-1", "gemini-backup-2"],
+      }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+    );
+
+    expect(error.code).toBe("QUOTA_EXCEEDED");
+    expect(error.upstreamStatus).toBe(429);
+    expect(error.retryAfterSeconds).toBe(5);
+    expect(error.message).toContain("今日额度");
+    expect(error.upstreamDetail).toContain("primary gemini-test-model");
+    expect(error.upstreamDetail).toContain("fallback gemini-backup-1");
+    expect(error.upstreamDetail).toContain("fallback gemini-backup-2");
+    expect(error.upstreamDetail).toContain("GenerateRequestsPerDayPerProjectPerModel-FreeTier");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("deduplicates fallback models and ignores blank or primary entries", async () => {
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("gemini-test-model")) {
+        return jsonFetchResponse(
+          { error: { code: 503, message: "high demand", status: "UNAVAILABLE" } },
+          503,
+        );
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    });
+    const result = await createProvider(fetchImpl as unknown as typeof fetch, {
+      fallbackModels: [" ", "gemini-backup", "gemini-test-model", "gemini-backup", ""],
+      sleep: async () => undefined,
+    }).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+
+    expect(result.title).toBe("豚骨拉面");
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-test-model:generateContent",
+      "gemini-test-model:generateContent",
+      "gemini-backup:generateContent",
+    ]);
+  });
+
   it("uses the fallback model for follow-up requests too", async () => {
     const calls: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
@@ -678,7 +872,9 @@ describe("GeminiVisionProvider fallback model", () => {
   it("ignores a fallback model equal to the primary or explicitly disabled", async () => {
     const sameFetch = vi.fn(async () => jsonFetchResponse({ error: { message: "down" } }, 500));
     const sameError = await expectProviderError(
-      createProvider(sameFetch as unknown as typeof fetch, { fallbackModel: "gemini-test-model" }).analyze({
+      createProvider(sameFetch as unknown as typeof fetch, {
+        fallbackModels: ["gemini-test-model"],
+      }).analyze({
         image: VALID_JPEG_DATA_URL,
         context: makeContext(),
         language: "zh-CN",
@@ -689,7 +885,7 @@ describe("GeminiVisionProvider fallback model", () => {
 
     const disabledFetch = vi.fn(async () => jsonFetchResponse({ error: { message: "down" } }, 500));
     await expectProviderError(
-      createProvider(disabledFetch as unknown as typeof fetch, { fallbackModel: "" }).analyze({
+      createProvider(disabledFetch as unknown as typeof fetch, { fallbackModels: [] }).analyze({
         image: VALID_JPEG_DATA_URL,
         context: makeContext(),
         language: "zh-CN",

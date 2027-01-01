@@ -3,14 +3,23 @@ import type { Env } from "./env";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 /**
- * Backup model used once when the primary model is overloaded or unavailable
- * (HTTP 404/408/5xx or network failure). Set GEMINI_FALLBACK_MODEL to "" or "off" to disable.
+ * Ordered fallback models tried once each when the primary model is overloaded, unavailable,
+ * or rate-limited (HTTP 404/408/429/5xx or network failure). Chosen from Google AI Studio
+ * free-tier per-model quotas:
+ * - gemini-3.6-flash: 5 RPM / 250K TPM / 20 RPD — quality-first backup
+ * - gemini-3.5-flash-lite: 15 RPM / 250K TPM / 500 RPD — large daily headroom
+ * - gemini-3.1-flash-lite: 15 RPM / 250K TPM / 500 RPD — another separate daily bucket
+ * Set GEMINI_FALLBACK_MODELS to "" or "off" to disable.
  */
-export const DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.6-flash";
+export const DEFAULT_GEMINI_FALLBACK_MODELS = [
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+] as const;
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
 export const DEFAULT_THINKING_LEVEL = "low";
 /**
- * Total Gemini timeout budget for one analyze/followup request (retries and the backup model
+ * Total Gemini timeout budget for one analyze/followup request (retries and all fallback models
  * share it). Harder images can make Gemini 3.8 Flash think for 45s+; 75s stays below
  * Cloudflare's ~90s outbound-fetch cutoff while leaving the browser client (110s) room to
  * receive the error.
@@ -19,11 +28,13 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 75_000;
 export const DEFAULT_ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173";
 
 const THINKING_LEVELS = new Set(["minimal", "low", "medium", "high"]);
+const DISABLED_FALLBACK_PATTERN = /^(off|none|false|disabled)$/i;
+const MAX_FALLBACK_MODELS = 8;
 
 export interface AppConfig {
   geminiModel: string;
-  /** Empty string disables automatic fallback to a backup model. */
-  geminiFallbackModel: string;
+  /** Ordered fallback models; empty array disables automatic fallback. */
+  geminiFallbackModels: string[];
   /** Empty string means "omit thinkingConfig" (for models that do not support it). */
   geminiThinkingLevel: string;
   geminiApiBaseUrl: string;
@@ -48,13 +59,26 @@ function parseThinkingLevel(raw: string | undefined): string {
   return THINKING_LEVELS.has(value) ? value : DEFAULT_THINKING_LEVEL;
 }
 
-function parseFallbackModel(raw: string | undefined, primary: string): string {
-  if (raw === undefined) {
-    return DEFAULT_GEMINI_FALLBACK_MODEL === primary ? "" : DEFAULT_GEMINI_FALLBACK_MODEL;
+function parseFallbackModels(
+  primary: string,
+  rawList: string | undefined,
+  legacyRaw: string | undefined,
+): string[] {
+  const source = rawList !== undefined ? rawList : legacyRaw;
+  if (source === undefined) {
+    return DEFAULT_GEMINI_FALLBACK_MODELS.filter((model) => model !== primary);
   }
-  const value = raw.trim();
-  if (!value || /^(off|none|false|disabled)$/i.test(value)) return "";
-  return value === primary ? "" : value;
+  const value = source.trim();
+  if (!value || DISABLED_FALLBACK_PATTERN.test(value)) return [];
+  const models: string[] = [];
+  for (const entry of value.split(",")) {
+    const model = entry.trim();
+    if (!model || model === primary || DISABLED_FALLBACK_PATTERN.test(model)) continue;
+    if (models.includes(model)) continue;
+    models.push(model);
+    if (models.length >= MAX_FALLBACK_MODELS) break;
+  }
+  return models;
 }
 
 function parseOrigins(raw: string | undefined): string[] {
@@ -70,7 +94,11 @@ export function loadConfig(env: Env): AppConfig {
   const geminiModel = (env.GEMINI_MODEL ?? "").trim() || DEFAULT_GEMINI_MODEL;
   return {
     geminiModel,
-    geminiFallbackModel: parseFallbackModel(env.GEMINI_FALLBACK_MODEL, geminiModel),
+    geminiFallbackModels: parseFallbackModels(
+      geminiModel,
+      env.GEMINI_FALLBACK_MODELS,
+      env.GEMINI_FALLBACK_MODEL,
+    ),
     geminiThinkingLevel: parseThinkingLevel(env.GEMINI_THINKING_LEVEL),
     geminiApiBaseUrl: baseUrl || DEFAULT_GEMINI_BASE_URL,
     clientRateLimitPerMinute: boundedInt(

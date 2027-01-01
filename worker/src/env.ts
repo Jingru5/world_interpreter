@@ -6,7 +6,12 @@
 export interface Env {
   /** Vision-capable Gemini model id. Defaults to a free-tier Flash model. */
   GEMINI_MODEL?: string;
-  /** Backup model tried once when the primary model is overloaded/unavailable; "" or "off" disables. */
+  /**
+   * Comma-separated fallback models tried once each, in order, when the primary model is
+   * overloaded/unavailable/rate-limited; "" or "off" disables.
+   */
+  GEMINI_FALLBACK_MODELS?: string;
+  /** Legacy single-model alias used when GEMINI_FALLBACK_MODELS is not set. */
   GEMINI_FALLBACK_MODEL?: string;
   /** "low" | "medium" | "high" — empty/"off" omits thinkingConfig. */
   GEMINI_THINKING_LEVEL?: string;

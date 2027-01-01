@@ -464,7 +464,7 @@ describe("POST /api/analyze", () => {
     expect(captured?.body).not.toContain("longitude");
   });
 
-  it("falls back to GEMINI_FALLBACK_MODEL when the primary model is overloaded", async () => {
+  it("falls back to GEMINI_FALLBACK_MODELS when the primary model is overloaded", async () => {
     const calls: Array<{ url: string; headers: Record<string, string> }> = [];
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       calls.push({ url: String(input), headers: { ...(init?.headers as Record<string, string>) } });
@@ -480,7 +480,7 @@ describe("POST /api/analyze", () => {
     const res = await app.request(
       authPost("/api/analyze", makeAnalyzeBody()),
       undefined,
-      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODEL: "gemini-backup" }),
+      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODELS: "gemini-backup" }),
     );
     expect(res.status).toBe(200);
     const body = await jsonBody<ApiSuccessBody<AnalysisResult>>(res);
@@ -496,7 +496,7 @@ describe("POST /api/analyze", () => {
     }
   });
 
-  it("falls back to GEMINI_FALLBACK_MODEL when the primary model is rate-limited (429)", async () => {
+  it("falls back to GEMINI_FALLBACK_MODELS when the primary model is rate-limited (429)", async () => {
     const calls: string[] = [];
     const fetchImpl = (async (input: RequestInfo | URL) => {
       calls.push(String(input));
@@ -524,7 +524,7 @@ describe("POST /api/analyze", () => {
     const res = await app.request(
       authPost("/api/analyze", makeAnalyzeBody()),
       undefined,
-      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODEL: "gemini-backup" }),
+      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODELS: "gemini-backup" }),
     );
     expect(res.status).toBe(200);
     const body = await jsonBody<ApiSuccessBody<AnalysisResult>>(res);
@@ -533,6 +533,47 @@ describe("POST /api/analyze", () => {
       "gemini-primary:generateContent",
       "gemini-backup:generateContent",
     ]);
+  });
+
+  it("tries the GEMINI_FALLBACK_MODELS list in order until a model succeeds", async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("gemini-primary") || url.includes("gemini-backup-1")) {
+        return jsonFetchResponse(
+          {
+            error: {
+              code: 429,
+              message: "You exceeded your current quota",
+              status: "RESOURCE_EXHAUSTED",
+            },
+          },
+          429,
+        );
+      }
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as typeof fetch;
+    const app = createApp({ fetchImpl, logger: quietLogger, sleep: async () => undefined });
+    const res = await app.request(
+      authPost("/api/analyze", makeAnalyzeBody()),
+      undefined,
+      makeEnv({
+        GEMINI_MODEL: "gemini-primary",
+        GEMINI_FALLBACK_MODELS: "gemini-backup-1,gemini-backup-2",
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = await jsonBody<ApiSuccessBody<AnalysisResult>>(res);
+    expect(body.data.title).toBe("豚骨拉面");
+    expect(calls.map((url) => url.split("/models/")[1])).toEqual([
+      "gemini-primary:generateContent",
+      "gemini-backup-1:generateContent",
+      "gemini-backup-2:generateContent",
+    ]);
+    for (const url of calls) {
+      expect(url).not.toContain(TEST_API_KEY);
+    }
   });
 
   it("returns 502 with a busy message when primary and fallback are both overloaded", async () => {
@@ -545,7 +586,7 @@ describe("POST /api/analyze", () => {
     const res = await app.request(
       authPost("/api/analyze", makeAnalyzeBody()),
       undefined,
-      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODEL: "gemini-backup" }),
+      makeEnv({ GEMINI_MODEL: "gemini-primary", GEMINI_FALLBACK_MODELS: "gemini-backup" }),
     );
     expect(res.status).toBe(502);
     const body = await jsonBody<ApiErrorBody>(res);
