@@ -1,11 +1,13 @@
 import type { PublicConfig, UserContext } from "@look-understand/shared";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useDailyUsage } from "../hooks/useDailyUsage";
 import { analyzeImage } from "../lib/api";
 import { describeError, type UserFacingError } from "../lib/errors";
 import { createId } from "../lib/format";
 import type { HistoryEntry } from "../lib/history";
 import { compressImage, createThumbnail, type CompressedImage } from "../lib/image/compress";
 import { validateImageFile } from "../lib/image/validate";
+import { AI_STUDIO_RATE_LIMIT_URL, quotaNoticeText, trackAiUsage } from "../lib/usage";
 import { AnalyzingView } from "./AnalyzingView";
 import { CameraCapture } from "./CameraCapture";
 import { HistoryList } from "./HistoryList";
@@ -76,6 +78,7 @@ export function TranslatePage({
 }: TranslatePageProps) {
   const [flow, setFlow] = useState<Flow>({ step: "idle" });
   const [notice, setNotice] = useState<string | null>(null);
+  const usage = useDailyUsage();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const runIdRef = useRef(0);
   const flowRef = useRef<Flow>(flow);
@@ -174,7 +177,9 @@ export function TranslatePage({
     ) => {
       setFlow({ step: "analyzing", picked, highDetail, imageDataUrl, thumbnailDataUrl });
       try {
-        const { result } = await analyzeImage({ image: imageDataUrl, context: getContext() }, { apiKey });
+        const { result } = await trackAiUsage(apiKey, () =>
+          analyzeImage({ image: imageDataUrl, context: getContext() }, { apiKey }),
+        );
         if (runIdRef.current !== runId) return;
         const entry: HistoryEntry = {
           id: createId(),
@@ -347,6 +352,37 @@ export function TranslatePage({
           {notice}
         </p>
       ) : null}
+
+      <section className={styles.usageCard} aria-labelledby="usage-heading">
+        <div className={styles.usageTop}>
+          <div className={styles.usageText}>
+            <h2 id="usage-heading" className={styles.usageLabel}>
+              今日 AI 用量 · 本机估算
+            </h2>
+            <p className={styles.usageCount}>
+              本浏览器今日已使用{" "}
+              <strong className={styles.usageCountNumber}>{usage.count}</strong> 次
+            </p>
+          </div>
+          <a
+            className={styles.usageLink}
+            href={AI_STUDIO_RATE_LIMIT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            查看 Google AI Studio 配额
+          </a>
+        </div>
+        {usage.quotaNotice ? (
+          <p className={styles.usageNotice} role="status">
+            {quotaNoticeText(usage.quotaNotice.kind)}
+          </p>
+        ) : null}
+        <p className={styles.usageHint}>
+          仅粗略统计本浏览器发起的图片分析与追问，仅供参考，不代表 Google 剩余额度；实际配额以 Google
+          AI Studio 为准，每日配额在太平洋时间午夜重置。
+        </p>
+      </section>
 
       <ol className={styles.steps} aria-label="使用步骤">
         <li>

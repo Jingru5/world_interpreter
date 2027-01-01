@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, analyzeImage } from "../lib/api";
 import type { HistoryEntry } from "../lib/history";
 import { compressImage, createThumbnail, type CompressedImage } from "../lib/image/compress";
+import { AI_STUDIO_RATE_LIMIT_URL, USAGE_STORAGE_KEY, recordAiRequest } from "../lib/usage";
 import { makeAnalysisResult, makeContext, makeEntry } from "../test/fixtures";
 import { TranslatePage } from "./TranslatePage";
 
@@ -180,6 +181,33 @@ describe("TranslatePage landing", () => {
     await user.click(screen.getByRole("button", { name: "返回" }));
     expect(screen.queryByRole("dialog", { name: "拍照" })).not.toBeInTheDocument();
   });
+
+  it("shows the approximate local usage card with the official AI Studio link and disclaimer", () => {
+    const now = new Date();
+    recordAiRequest({ storage: window.localStorage, now });
+    recordAiRequest({ storage: window.localStorage, now });
+    recordAiRequest({ storage: window.localStorage, now });
+    renderPage();
+
+    const card = screen.getByRole("region", { name: "今日 AI 用量 · 本机估算" });
+    expect(within(card).getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 3 次");
+    expect(within(card).getByText(/仅粗略统计本浏览器发起的图片分析与追问/)).toBeInTheDocument();
+    expect(within(card).getByText(/仅供参考，不代表 Google 剩余额度/)).toBeInTheDocument();
+    expect(within(card).getByText(/实际配额以 Google AI Studio 为准/)).toBeInTheDocument();
+    expect(within(card).getByText(/太平洋时间午夜重置/)).toBeInTheDocument();
+
+    const link = within(card).getByRole("link", { name: "查看 Google AI Studio 配额" });
+    expect(link).toHaveAttribute("href", AI_STUDIO_RATE_LIMIT_URL);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("resets the displayed count when stored usage is from a previous day", () => {
+    window.localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify({ day: "2000-01-01", count: 42 }));
+    renderPage();
+
+    expect(screen.getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 0 次");
+  });
 });
 
 describe("TranslatePage upload validation and preview", () => {
@@ -327,6 +355,22 @@ describe("TranslatePage analysis flow", () => {
     expect(entry.scene).toBe("sign");
   });
 
+  it("increments the local daily usage counter after a successful analysis", async () => {
+    const user = userEvent.setup();
+    analyzeMock.mockResolvedValue({ result: makeAnalysisResult(), meta: { requestId: "req-usage" } });
+    renderPage();
+    expect(screen.getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 0 次");
+
+    await uploadFile(user, imageFile());
+    await user.click(await screen.findByRole("button", { name: "开始分析" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 1 次"),
+    );
+    const stored = JSON.parse(window.localStorage.getItem(USAGE_STORAGE_KEY) ?? "{}") as { count?: number };
+    expect(stored.count).toBe(1);
+  });
+
   it("still delivers the result when thumbnail generation fails", async () => {
     const user = userEvent.setup();
     thumbnailMock.mockRejectedValue(new Error("thumbnail failed"));
@@ -450,8 +494,29 @@ describe("TranslatePage error handling", () => {
       { apiKey: "" },
     );
     expect(within(failure).getByRole("heading", { name: "需要设置 AI 密钥" })).toBeInTheDocument();
+    expect(screen.getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 0 次");
     await user.click(within(failure).getByRole("button", { name: "前往设置" }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("records the daily quota notice and shows it on the landing page after a 429", async () => {
+    const user = userEvent.setup();
+    const dailyMessage =
+      "你的 Gemini 密钥今日额度已用完，请等待配额重置，或在 Google AI Studio 检查套餐与账单设置。";
+    analyzeMock.mockRejectedValueOnce(new ApiClientError("QUOTA_EXCEEDED", dailyMessage, { status: 429 }));
+    renderPage();
+
+    await uploadFile(user, imageFile());
+    await user.click(await screen.findByRole("button", { name: "开始分析" }));
+
+    const failure = await screen.findByRole("dialog", { name: "分析失败" });
+    expect(within(failure).getByText(dailyMessage)).toBeInTheDocument();
+    await user.click(within(failure).getByRole("button", { name: "换一张" }));
+
+    expect(screen.getByText(/本浏览器今日已使用/)).toHaveTextContent("本浏览器今日已使用 1 次");
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("上次请求提示：今日额度可能已用完");
+    expect(notice).toHaveTextContent("太平洋时间午夜");
   });
 
   it("shows the wait hint with a retry when rate limited", async () => {

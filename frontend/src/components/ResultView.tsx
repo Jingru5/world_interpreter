@@ -5,6 +5,7 @@ import { describeError } from "../lib/errors";
 import { createId, cx, sceneEmoji, sceneLabel } from "../lib/format";
 import type { HistoryEntry } from "../lib/history";
 import type { ResponseFontSize } from "../lib/settings";
+import { trackAiUsage } from "../lib/usage";
 import { BackIcon, CheckIcon, InfoIcon, SendIcon, SparkIcon, WarningIcon } from "./Icons";
 import { ListenButton } from "./ListenButton";
 import styles from "./ResultView.module.css";
@@ -74,14 +75,16 @@ export function ResultView({ entry, config, apiKey, fontSize, getContext, onClos
     async (turnId: string, question: string) => {
       setSending(true);
       try {
-        const { answer } = await askFollowup(
-          {
-            image: imageDataUrl,
-            previousResult: result,
-            question,
-            context: getContext(),
-          },
-          { apiKey },
+        const { answer } = await trackAiUsage(apiKey, () =>
+          askFollowup(
+            {
+              image: imageDataUrl,
+              previousResult: result,
+              question,
+              context: getContext(),
+            },
+            { apiKey },
+          ),
         );
         setTurns((previous) =>
           previous.map((turn) =>

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, askFollowup } from "../lib/api";
 import type { HistoryEntry } from "../lib/history";
 import type { ResponseFontSize } from "../lib/settings";
+import { loadDailyUsage } from "../lib/usage";
 import { makeAnalysisResult, makeContext, makeEntry } from "../test/fixtures";
 import { ResultView } from "./ResultView";
 
@@ -311,6 +312,7 @@ describe("ResultView follow-up questions", () => {
     await user.click(screen.getByRole("button", { name: "汤底是怎么做的？" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("尚未设置 Gemini API 密钥");
+    expect(loadDailyUsage().count).toBe(0);
     expect(askFollowupMock).toHaveBeenCalledWith(
       expect.objectContaining({ question: "汤底是怎么做的？" }),
       { apiKey: "" },
@@ -334,5 +336,27 @@ describe("ResultView follow-up questions", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("API 密钥无效或无权使用 Gemini 服务，请检查密钥后重试。");
     expect(within(alert).getByRole("button", { name: "前往设置" })).toBeInTheDocument();
+  });
+
+  it("counts completed follow-ups in the local daily usage and records rate-limit hints", async () => {
+    const user = userEvent.setup();
+    askFollowupMock.mockResolvedValueOnce(
+      askSuccess({ answer: "用猪骨熬制。", language: "zh-CN", followUpSuggestions: [] }),
+    );
+    renderResult();
+
+    expect(loadDailyUsage().count).toBe(0);
+    await user.click(screen.getByRole("button", { name: "汤底是怎么做的？" }));
+    expect(await screen.findByText("用猪骨熬制。")).toBeInTheDocument();
+    expect(loadDailyUsage().count).toBe(1);
+    expect(loadDailyUsage().quotaNotice).toBeUndefined();
+
+    askFollowupMock.mockRejectedValueOnce(
+      new ApiClientError("RATE_LIMITED", "Gemini 密钥的请求频率已达上限，请稍后再试。", { status: 429 }),
+    );
+    await user.click(screen.getByRole("button", { name: "含有哪些过敏原？" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("请求频率已达上限");
+    expect(loadDailyUsage().count).toBe(2);
+    expect(loadDailyUsage().quotaNotice?.kind).toBe("rate");
   });
 });
