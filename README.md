@@ -1,0 +1,194 @@
+# Look & Understand
+
+> 看见什么，就理解什么。
+
+AI 视觉翻译与场景解读 PWA：拍下或上传一张照片，自动识别场景（菜单、商品、药品、展品、说明书、标识、花草等），用简体中文翻译并解读关键信息，支持朗读结果与结合图片的追问。
+
+本仓库是 V1 MVP 的完整实现：React + Vite PWA 前端、Cloudflare Workers 后端、共享类型包，以及一个可替换的 Gemini 视觉 Provider。
+
+应用采用 **BYOK（自带密钥）** 模式：每位用户在自己的浏览器「设置 → AI 密钥」中填写从 [Google AI Studio](https://aistudio.google.com/apikey) 申请的 Gemini API Key。密钥只保存在本机浏览器（`localStorage`），每次请求通过 `x-gemini-api-key` 请求头发给 Worker，再由 Worker 用于这一次 Gemini 调用；**Worker 不保存任何服务端密钥，也不会记录或存储用户的密钥**，因此部署者无需承担 AI 调用费用。
+
+**在线版本**：前端 <https://look-understand.pages.dev> · API Worker <https://look-understand-api.<subdomain>.workers.dev> · 源码仓库 <https://github.com/Jingru5/world_interpreter>。
+
+## 功能概览
+
+- **翻译（默认页）**：拍照（后置摄像头）或上传照片 → 预览并可选「文字增强（高清）」→ 压缩 → 分析 → 动态结果页；最近识别最多展示 3 条。
+- **动态结果页**：标题 / 副标题、原文与译文、摘要、检测到的对象、按数据动态渲染的分节、注意事项、识别把握与 AI 自评置信度、不确定时明确提示；没有按场景硬编码的模板。
+- **朗读结果**：浏览器 `SpeechSynthesis`（优先 `zh-CN` 语音），支持暂停 / 继续 / 停止。
+- **追问**：推荐问题 + 自由输入，展示追问记录、加载态、中文错误提示与重试；问题长度受服务端配置限制。
+- **设置**：AI 密钥（密码框输入、显示/隐藏、保存、清除、测试密钥、仅显示末 4 位）、目标语言、字体大小（标准 / 大号 / 特大，带实时预览，只改变识别结果与追问回答的显示字号，方便长辈阅读，不会发送给 AI）、自动定位 / 手动位置（可锁定）、上下文偏好（简洁 / 标准 / 详细 + 文化背景、日期时间、季节、当地活动）、历史记录（二次确认清除）、关于与隐私、服务状态检查。
+- **未设置密钥时**：翻译页会显示提示与「前往设置」入口，不会发起分析请求；密钥无效时给出中文错误说明与「前往设置」入口。
+- **本地历史**：可选保存在 IndexedDB（最多 30 条，含压缩图与缩略图），仅保存在本机浏览器。
+- **PWA**：可安装到 iOS Safari 主屏幕与 Android Chrome；Service Worker 只预缓存应用外壳，**不缓存 `/api` 请求**。
+
+## 技术栈与目录
+
+| 路径 | 说明 |
+| --- | --- |
+| `shared/` | `@look-understand/shared`：纯 TypeScript 类型、常量、默认配置（无构建步骤） |
+| `worker/` | Cloudflare Worker（Hono + Zod + Wrangler + Vitest）：API、Gemini Provider（按请求使用用户密钥）、Prompt、客户端限流 |
+| `frontend/` | React 19 + Vite 8 + TypeScript + vite-plugin-pwa + CSS Modules（Vitest + Testing Library） |
+
+npm workspaces 单仓库，无数据库、无账号体系、无云端图片存储、无服务端密钥。
+
+## 环境要求
+
+- Node.js **≥ 22.19**（`.nvmrc` 为 `22`；本项目在 Node 22.23.1 / npm 10.9.8 上开发与验证）。
+- npm ≥ 10。
+- 一个 Gemini API Key，由使用者本人在应用的「设置 → AI 密钥」中填写（[Google AI Studio](https://aistudio.google.com/apikey) 免费申请）。没有 Key 也能启动前端与 Worker、浏览界面和设置，但分析请求会被前端拦截或由 Worker 返回 `API_KEY_REQUIRED`（401）。
+- Wrangler 已作为 `worker` 的开发依赖安装，无需全局安装。
+
+## 快速开始
+
+```bash
+npm install
+
+# 可选：如需覆盖本地 Worker 变量（例如指向本地 mock Gemini），
+# 复制 worker/.dev.vars.example 为 worker/.dev.vars 后取消注释并修改。
+# 不要把任何 Gemini API Key 写进 .dev.vars、wrangler.toml 或前端环境变量。
+
+npm run dev
+```
+
+- 前端：<http://localhost:5173>（Vite 开发服务器，`/api` 代理到 `http://127.0.0.1:8787`）
+- Worker：<http://127.0.0.1:8787>（`wrangler dev`）
+- 打开应用 → 「设置」→「AI 密钥」，粘贴你的 Gemini API Key →「测试密钥」→「保存」，即可在「翻译」页上传照片。
+- 预览生产构建：`npm run build -w frontend && npm run preview -w frontend`（<http://localhost:4173>，同样代理 `/api`）
+
+> 手机真机调试相机需要 HTTPS 或 localhost；如需局域网访问，请自行配置 HTTPS 隧道或使用部署后的 Pages 地址。密钥通过 HTTPS 传输，请勿在非 HTTPS 的公网地址上输入密钥。
+
+## 常用脚本
+
+在仓库根目录执行：
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run dev` | 同时启动 Worker（8787）与前端（5173） |
+| `npm run dev:worker` / `npm run dev:frontend` | 单独启动后端 / 前端 |
+| `npm run typecheck` | 依次类型检查 `shared`、`worker`、`frontend` |
+| `npm run test` | 依次运行 Worker（Vitest）与前端（Vitest + jsdom）测试 |
+| `npm run build` | 构建前端（含 PWA）并执行 `wrangler deploy --dry-run` 校验 Worker |
+| `npm run check` | `typecheck` + `test` + `build` |
+| `npm run deploy:worker` | 部署 Worker（`wrangler deploy`） |
+
+子包脚本：`npm run icons -w frontend`（重新生成 PWA 图标，依赖 `sharp`）、`npm run preview -w frontend`、`npm run test:watch -w worker` / `-w frontend`。
+
+## 配置
+
+### Worker 环境变量（`worker/wrangler.toml` 的 `[vars]`）
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | 使用的 Gemini 模型；可按需修改（也会用于「测试密钥」的模型查询） |
+| `GEMINI_THINKING_LEVEL` | `low` | `minimal` / `low` / `medium` / `high`；设为空、`off`、`none` 或 `false` 时不发送 `thinkingConfig` |
+| `CLIENT_RATE_LIMIT_PER_MINUTE` | `8` | 每个客户端（按 CF 连接 IP 哈希）每分钟请求上限，`/api/analyze`、`/api/followup`、`/api/verify-key` 共用；缺少或格式错误的密钥不计入 |
+| `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:4173` | 允许跨域调用的前端源（逗号分隔，`*` 表示全部）；CORS 允许 `content-type` 与 `x-gemini-api-key` 请求头 |
+| `MAX_IMAGE_BYTES`（可选） | `3000000` | 单张图片解码后字节上限（50,000 – 10,000,000） |
+| `REQUEST_TIMEOUT_MS`（可选） | `45000` | 单次 Gemini 请求超时（3,000 – 110,000） |
+| `GEMINI_API_BASE_URL`（可选） | `https://generativelanguage.googleapis.com` | 仅用于代理或本地 mock 调试 |
+
+**密钥（BYOK）**：Worker 不再读取 `GEMINI_API_KEY`，也没有 `DAILY_REQUEST_LIMIT` / `GLOBAL_RATE_LIMIT_PER_MINUTE` / `USAGE_KV` 等配置。所有 `/api/analyze`、`/api/followup`、`/api/verify-key` 请求必须在 `x-gemini-api-key` 请求头携带用户自己的 Gemini API Key（20–200 位字母、数字、下划线或连字符）。Worker 会校验格式、按请求创建使用该密钥的上游请求，并把它放在 `x-goog-api-key` 请求头发给 Gemini；密钥不会进入请求体、URL、Cookie、日志、错误信息或 `UserContext`。上游返回 401/403 或无效密钥响应时，Worker 统一映射为 `API_KEY_INVALID`（401）并去除任何密钥片段。
+
+**用户密钥的注意事项**（设置页也有同样说明）：
+
+- 密钥保存在浏览器 `localStorage`（`lu.settings.v1`），仅本机可见；设备解锁状态下可被能访问该浏览器配置的人读取，公用设备请用后「清除」。
+- 建议在 Google Cloud 中为它单独建一个项目，并设置配额或预算上限，避免被滥用产生费用。
+- 不要给该密钥设置「网站引用来源（HTTP referrer）」或 IP 地址限制：请求由 Worker 服务器转发，浏览器端限制会导致密钥无法使用。
+
+### 前端构建期环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | 空（同源 `/api`） | 生产环境 Worker 与前端不同源时设置为 Worker 地址，例如 `https://look-understand-api.<subdomain>.workers.dev` |
+| `VITE_DEV_API_TARGET` | `http://127.0.0.1:8787` | 开发 / 预览服务器 `/api` 代理目标 |
+
+## 部署到 Cloudflare
+
+> 当前线上实例：站点 <https://look-understand.pages.dev> · API Worker <https://look-understand-api.<subdomain>.workers.dev>。请按以下步骤部署到自己的账号。
+
+### 1. Worker 后端
+
+```bash
+npx wrangler login
+# worker/wrangler.toml 的 ALLOWED_ORIGINS 已包含 https://look-understand.pages.dev 与本地开发地址；
+# 若使用自定义 Pages 域名，把正式域名加入 ALLOWED_ORIGINS 后再部署。
+npm run deploy:worker
+```
+
+不需要 `wrangler secret put GEMINI_API_KEY`：Worker 不保存任何 AI 密钥。部署完成后 Wrangler 会输出 Worker 地址（如 `https://look-understand-api.<subdomain>.workers.dev`）。`npm run build` 中的 `wrangler deploy --dry-run` 可在部署前校验打包与绑定。
+
+### 2. 前端（Cloudflare Pages，直接上传构建产物）
+
+```powershell
+# 把已部署的 Worker 地址写入前端构建（前端与 Worker 不同源时必须设置）
+$env:VITE_API_BASE_URL = "https://look-understand-api.<subdomain>.workers.dev"
+npm run build -w frontend
+# 仅首次需要创建项目（Wrangler 4.177+ 在 workspace 根目录需加 --force 以直接创建 Pages 项目）
+npx wrangler pages project create look-understand --production-branch=main --force
+npx wrangler pages deploy frontend/dist --project-name=look-understand --branch=main
+```
+
+也可以让 Pages 连接 Git 仓库自动构建：构建命令 `npm run build -w frontend`、输出目录 `frontend/dist`、根目录为仓库根目录，并设置构建环境变量 `VITE_API_BASE_URL`。修改 `VITE_API_BASE_URL` 或 `ALLOWED_ORIGINS` 后需要重新构建并部署前端、重新部署 Worker。
+
+### 3. 用户首次使用
+
+打开部署后的站点 →「设置」→「AI 密钥」→ 粘贴自己的 Gemini API Key（[aistudio.google.com/apikey](https://aistudio.google.com/apikey)）→ 点击「测试密钥」确认可用 →「保存」。之后「翻译」页即可正常识别与追问。
+
+### 4. 安装为 PWA
+
+- **iOS Safari**：打开站点 → 分享 → 「添加到主屏幕」。
+- **Android Chrome**：打开站点 → 菜单 → 「安装应用」或「添加到主屏幕」。
+
+## API 概览
+
+所有响应均为 JSON，并带 `Cache-Control: no-store`、`X-Request-Id`。
+
+需要密钥的接口必须携带请求头 `x-gemini-api-key: <用户的 Gemini API Key>`；密钥不放进请求体或 URL。缺少密钥返回 `API_KEY_REQUIRED`（401），格式不符合 20–200 位 `[A-Za-z0-9_-]` 返回 `API_KEY_INVALID`（401）——这两种情况都不消耗客户端限流额度。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /api/analyze` | 请求头 `x-gemini-api-key`；请求体 `{ image: dataUrl, context: UserContext }`，返回 `AnalysisResult` |
+| `POST /api/followup` | 请求头 `x-gemini-api-key`；请求体 `{ image, previousResult, question, context }`，返回 `FollowupResult` |
+| `GET /api/verify-key` | 请求头 `x-gemini-api-key`；用 Gemini `GET /v1beta/models/{model}` 轻量校验密钥（不发送图片），返回 `{ valid: true }` |
+| `GET /api/health` | `{ status, time }`（不泄露密钥或上游细节） |
+| `GET /api/config` | 前端公开配置（应用名、版本、大小/长度上限、图片策略、AI 披露文案） |
+
+成功：`{ "ok": true, "data": ..., "meta"?: { requestId } }`；失败：`{ "ok": false, "error": { code, message, retryAfterSeconds? } }`，`message` 始终是简体中文。
+
+错误码：`API_KEY_REQUIRED`(401)、`API_KEY_INVALID`(401)、`INVALID_REQUEST`(400)、`INVALID_IMAGE`(400)、`IMAGE_TOO_LARGE`(413)、`PAYLOAD_TOO_LARGE`(413)、`IMAGE_UNCLEAR`(422)、`AI_BLOCKED`(422)、`RATE_LIMITED`(429)、`QUOTA_EXCEEDED`(429)、`AI_UNAVAILABLE`(502)、`AI_TIMEOUT`(504)、`AI_INVALID_RESPONSE`(502)、`NOT_FOUND`(404)、`INTERNAL`(500)。前端还会在本地产生 `API_KEY_REQUIRED` / `API_KEY_INVALID`（无密钥或格式错误时不发请求），以及 `NETWORK_ERROR`、`TIMEOUT`、`ABORTED`、`BAD_RESPONSE`。
+
+请求体上限 6 MB；图片只接受 `image/jpeg`、`image/png`、`image/webp` data URL，并会校验 magics bytes 与解码后的字节数。`UserContext` 只包含目标语言、国家/地区/城市级位置、设备本地时间与时区、季节偏好与解释风格，**不包含经纬度**。
+
+## 隐私与数据
+
+- **图片**：仅在前端压缩后随请求发送给 Worker，再由 Worker 转发给 Google Gemini 进行生成；Worker 不保存、不写日志、不落盘任何图片或 AI 返回内容。日志只记录路由、requestId、状态、耗时、token 用量、图片字节数等元数据，不记录图片、问题文本、AI 返回内容、精确位置或密钥；错误日志中的敏感片段会脱敏，任何密钥片段都会被替换为 `[redacted]`。
+- **密钥（BYOK）**：用户的 Gemini API Key 仅保存在本机浏览器 `localStorage`（`lu.settings.v1`），每次调用在 `x-gemini-api-key` 请求头中随 HTTPS 发送给 Worker，Worker 仅用于该次上游 Gemini 请求（`x-goog-api-key`），不落盘、不写日志、不回显、不进入 Prompt/历史/请求体/URL，也没有任何服务端兜底密钥。注意：设备解锁状态下能访问该浏览器配置的人可以读取 `localStorage` 中的密钥，公用设备请用后点击「清除」；建议使用单独的 Google Cloud 项目并设置配额/预算上限。
+- **设置**：保存在 `localStorage` 的 `lu.settings.v1`（含目标语言、位置偏好与 AI 密钥），仅本机可见。
+- **历史记录**：保存在浏览器 IndexedDB（数据库 `look-understand`，仓库 `history`，最多 30 条），可在设置页二次确认后全部清除；无账号、无云同步。
+- **定位**：自动定位默认开启，但只会在用户点击「获取当前位置」或浏览器权限已经是 `granted` 且自动定位开启时读取位置；浏览器坐标先四舍五入到 2 位小数（约 1 km）用于反向地理编码（BigDataCloud），保存的只有国家/地区/城市文本，不保存坐标，也**不会把坐标发送给 Gemini**。
+- **安全提示**：Prompt 要求模型对医疗、用药、安全标识、法律、动植物（有毒/可食用）等场景谨慎表达并保留不确定性；结果页与设置页均有 AI 内容可能出错的免责声明。
+
+## 测试与验证
+
+```bash
+npm run check   # typecheck + test + build
+```
+
+- **Worker**：8 个测试文件、97 个测试，覆盖请求校验、图片校验、Prompt 与安全规则、Gemini 适配（结构化输出、重试、超时、限流映射、thought 过滤）、上游错误映射与密钥脱敏、密钥格式校验、`/api/verify-key`、按请求创建 Provider、BYOK 路由（缺少/非法密钥不消耗限流、任何日志不回显密钥）、客户端限流与各 API 路由。
+- **前端**：17 个测试文件、191 个测试，覆盖设置（含 API 密钥与字体大小持久化与清洗）、上下文构造、格式化、压缩与缩略图、图片校验、API 客户端（密钥请求头、本地校验、`verifyApiKey`）与错误映射、地理编码、TTS 与语音选择、IndexedDB 历史、设置页「AI 密钥」卡片（保存/显示隐藏/清除/测试密钥/注意事项）与「字体大小」卡片（预览、持久化）、翻译页与结果页的密钥提示、「前往设置」跳转与结果页字号切换，以及 `App` 的完整交互流程（保存密钥 → 上传 → 预览 → 分析 → 结果 → 追问 → 历史 → 清除）。
+- **构建**：`npm run build` 已通过；生成的 `sw.js` 含 `navigateFallbackDenylist: [/^\/api\//]`，无 `runtimeCaching`，`manifest.webmanifest` / 图标齐全。
+
+开发时还使用 **真实 Chrome（headless，390×844 移动视口）+ `wrangler dev` + 本地 mock Gemini 服务** 做过端到端冒烟：无密钥时被前端拦截并引导到设置、保存测试密钥后上传真实 JPEG → 高清模式压缩 → `/api/analyze`（`x-gemini-api-key` 仅出现在请求头）→ 结果页渲染 → 推荐追问 → `/api/followup` → 历史写入 IndexedDB → 关闭并刷新后恢复 → Service Worker 激活并预缓存应用外壳；控制台无错误。同时验证了缺少密钥返回 401 `API_KEY_REQUIRED`、格式错误返回 401 `API_KEY_INVALID`、`/api/verify-key` 返回 `{ valid: true }`、CORS 预检允许 `x-gemini-api-key`、超过客户端每分钟限额返回 429 与 `retryAfterSeconds`，以及 Worker 日志中不出现密钥。
+
+**未验证项**：由于开发环境没有可用的 Gemini API Key，未对真实的 Google Gemini 接口发起在线请求；上线后请在「设置 → AI 密钥」填入真实 Key 并点击「测试密钥」，再用一次识别确认模型名称（`GEMINI_MODEL`）在账号下可用。
+
+## 已知限制
+
+- 限流窗口（每分钟）保存在 Worker isolate 内存中，多 isolate、重启或重新部署后会重置；它只是防止误用/滥用的轻量保护，AI 调用额度由用户自己的 Gemini 密钥承担。
+- 未设置密钥时应用可打开、可修改设置，但翻译页会提示先设置密钥，无法分析；密钥无效时错误页提供「前往设置」入口。
+- 密钥保存在浏览器 `localStorage`，设备解锁状态下可被能访问该浏览器配置的人读取，也没有跨设备同步；清除站点数据会同时清除密钥、设置与历史记录。请使用带配额/预算上限的专用 Google Cloud 项目密钥，不要设置网站引用来源或 IP 限制（请求由 Worker 转发）。
+- 压缩依赖浏览器的 `createImageBitmap` / `canvas`；前端接受常见图片格式（JPG/PNG/WebP/AVIF/HEIC/GIF）并统一转为 JPEG 后上传，Worker 只接受 JPEG/PNG/WebP 的 data URL。
+- 无账号与跨设备同步。
+- 相机与定位在非安全上下文（非 HTTPS、非 localhost）下不可用；语音朗读取决于设备是否提供中文语音，未检测到时会显示提示。
+- PWA 依赖 HTTPS 部署（密钥传输同样需要 HTTPS）；`start_url` 与作用域均为站点根路径 `/`。
+

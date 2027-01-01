@@ -1,0 +1,433 @@
+import { describe, expect, it, vi } from "vitest";
+import { VisionProviderError } from "../src/ai/errors";
+import { GeminiVisionProvider, type GeminiUsage } from "../src/ai/gemini";
+import {
+  SAMPLE_AI_ANALYSIS,
+  SAMPLE_AI_FOLLOWUP,
+  SAMPLE_ANALYSIS_RESULT,
+  VALID_JPEG_BASE64,
+  VALID_JPEG_DATA_URL,
+  geminiEnvelope,
+  jsonFetchResponse,
+  makeContext,
+} from "./helpers";
+
+function createProvider(
+  fetchImpl: typeof fetch,
+  overrides: Partial<ConstructorParameters<typeof GeminiVisionProvider>[0]> = {},
+) {
+  return new GeminiVisionProvider({
+    apiKey: "test-key",
+    model: "gemini-test-model",
+    thinkingLevel: "low",
+    timeoutMs: 5_000,
+    sleep: async () => undefined,
+    fetchImpl,
+    ...overrides,
+  });
+}
+
+async function expectProviderError(promise: Promise<unknown>): Promise<VisionProviderError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(VisionProviderError);
+    return error as VisionProviderError;
+  }
+  throw new Error("Expected a VisionProviderError");
+}
+
+describe("GeminiVisionProvider.analyze", () => {
+  it("sends a structured-output vision request and maps the response", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const usages: GeminiUsage[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as typeof fetch;
+
+    const provider = createProvider(fetchImpl, { onUsage: (usage) => usages.push(usage) });
+    const context = makeContext();
+    const result = await provider.analyze({ image: VALID_JPEG_DATA_URL, context, language: "zh-CN" });
+
+    expect(calls).toHaveLength(1);
+    const call = calls[0]!;
+    expect(call.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent");
+    const headers = call.init.headers as Record<string, string>;
+    expect(headers["x-goog-api-key"]).toBe("test-key");
+    expect(headers["content-type"]).toBe("application/json");
+    expect(call.url).not.toContain("test-key");
+
+    const body = JSON.parse(String(call.init.body)) as {
+      systemInstruction: { parts: Array<{ text: string }> };
+      contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+      generationConfig: Record<string, unknown>;
+    };
+    expect(body.systemInstruction.parts[0]!.text).toContain("Look & Understand");
+    expect(body.contents[0]!.role).toBe("user");
+    expect(body.contents[0]!.parts[0]).toEqual({
+      inlineData: { mimeType: "image/jpeg", data: VALID_JPEG_BASE64 },
+    });
+    const promptText = body.contents[0]!.parts[1]!.text as string;
+    expect(promptText).toContain("<user_context>");
+    expect(promptText).toContain("东京都");
+    expect(body.generationConfig.responseMimeType).toBe("application/json");
+    expect(body.generationConfig.responseSchema).toBeTruthy();
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
+    // Deprecated sampling parameters must not be sent to Gemini 3.x models.
+    expect(body.generationConfig).not.toHaveProperty("temperature");
+    expect(body.generationConfig).not.toHaveProperty("topP");
+    expect(body.generationConfig).not.toHaveProperty("topK");
+
+    expect(result.scene).toBe("restaurant");
+    expect(result.title).toBe("豚骨拉面");
+    expect(result.subtitle).toBe("豚骨ラーメン");
+    expect(result.warnings).toBeUndefined();
+    expect(result.language).toBe("zh-CN");
+    expect(result.sections).toHaveLength(2);
+    expect(usages).toHaveLength(1);
+    expect(usages[0]).toMatchObject({
+      kind: "analyze",
+      model: "gemini-test-model",
+      promptTokens: 1200,
+      candidateTokens: 350,
+      totalTokens: 1550,
+    });
+  });
+
+  it("omits thinkingConfig when the thinking level is disabled", async () => {
+    let sentBody: Record<string, unknown> | undefined;
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS));
+    }) as typeof fetch;
+    const provider = createProvider(fetchImpl, { thinkingLevel: "" });
+    await provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    const config = sentBody?.generationConfig as Record<string, unknown>;
+    expect(config).not.toHaveProperty("thinkingConfig");
+    expect(config.responseMimeType).toBe("application/json");
+  });
+
+  it("filters out thought parts and tolerates fenced JSON", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(
+        geminiEnvelope(null, {
+          extraParts: [{ text: "internal reasoning", thought: true }],
+          text: "```json\n" + JSON.stringify(SAMPLE_AI_ANALYSIS) + "\n```",
+        }),
+      )) as typeof fetch;
+    const provider = createProvider(fetchImpl);
+    const result = await provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    expect(result.title).toBe("豚骨拉面");
+  });
+
+  it("throws IMAGE_UNCLEAR when the model reports an unusable image", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(
+        geminiEnvelope({ ...SAMPLE_AI_ANALYSIS, unableToIdentify: true, evidenceLevel: "low" }),
+      )) as typeof fetch;
+    const provider = createProvider(fetchImpl);
+    const error = await expectProviderError(
+      provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+    );
+    expect(error.code).toBe("IMAGE_UNCLEAR");
+    expect(error.message).toContain("不够清晰");
+  });
+
+  it("throws AI_INVALID_RESPONSE for schema mismatches and non-JSON output", async () => {
+    const badSchemaFetch = (async () =>
+      jsonFetchResponse(geminiEnvelope({ ...SAMPLE_AI_ANALYSIS, scene: "astrology" }))) as typeof fetch;
+    const schemaError = await expectProviderError(
+      createProvider(badSchemaFetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(schemaError.code).toBe("AI_INVALID_RESPONSE");
+    expect(schemaError.upstreamDetail).toContain("scene");
+
+    const nonJsonFetch = (async () => jsonFetchResponse(geminiEnvelope(null, { text: "sorry, I cannot" }))) as typeof fetch;
+    const jsonError = await expectProviderError(
+      createProvider(nonJsonFetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(jsonError.code).toBe("AI_INVALID_RESPONSE");
+  });
+
+  it("maps safety blocks from finishReason and promptFeedback to AI_BLOCKED", async () => {
+    const finishBlock = (async () =>
+      jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS, { finishReason: "SAFETY" }))) as typeof fetch;
+    const error1 = await expectProviderError(
+      createProvider(finishBlock).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error1.code).toBe("AI_BLOCKED");
+
+    const promptBlock = (async () =>
+      jsonFetchResponse({ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } })) as typeof fetch;
+    const error2 = await expectProviderError(
+      createProvider(promptBlock).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error2.code).toBe("AI_BLOCKED");
+  });
+
+  it("maps MAX_TOKENS truncation to AI_INVALID_RESPONSE", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS, { finishReason: "MAX_TOKENS" }))) as typeof fetch;
+    const error = await expectProviderError(
+      createProvider(fetchImpl).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+    );
+    expect(error.code).toBe("AI_INVALID_RESPONSE");
+  });
+
+  it("maps HTTP 429 to QUOTA_EXCEEDED with Retry-After", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(
+        { error: { code: 429, message: "Resource has been exhausted", status: "RESOURCE_EXHAUSTED" } },
+        429,
+        { "retry-after": "30" },
+      )) as typeof fetch;
+    const error = await expectProviderError(
+      createProvider(fetchImpl).analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" }),
+    );
+    expect(error.code).toBe("QUOTA_EXCEEDED");
+    expect(error.upstreamStatus).toBe(429);
+    expect(error.retryAfterSeconds).toBe(30);
+    expect(error.message).toContain("密钥");
+    expect(error.message).not.toContain("Resource has been exhausted");
+  });
+
+  it.each([401, 403])("maps HTTP %i key rejections to API_KEY_INVALID without retrying", async (status) => {
+    const fetchImpl = vi.fn(async () =>
+      jsonFetchResponse({ error: { message: "API key not valid", status: "PERMISSION_DENIED" } }, status),
+    );
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("API_KEY_INVALID");
+    expect(error.message).toContain("API 密钥");
+    expect(error.message).not.toContain("API key not valid");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps HTTP 400 API_KEY_INVALID (from Google) to API_KEY_INVALID without retrying", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonFetchResponse(
+        {
+          error: {
+            code: 400,
+            message: "API key not valid. Please pass a valid API key.",
+            status: "INVALID_ARGUMENT",
+            details: [{ reason: "API_KEY_INVALID" }],
+          },
+        },
+        400,
+      ),
+    );
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("API_KEY_INVALID");
+    expect(error.upstreamStatus).toBe(400);
+    expect(error.upstreamDetail).toContain("API key not valid");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps HTTP 404 (model unavailable) to AI_UNAVAILABLE without retrying", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonFetchResponse({ error: { message: "models/unknown is not found", status: "NOT_FOUND" } }, 404),
+    );
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("AI_UNAVAILABLE");
+    expect(error.message).toContain("暂时不可用");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry non-key HTTP 400 and reports a generic message", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonFetchResponse(
+        { error: { code: 400, message: "Request contains an invalid argument", status: "INVALID_ARGUMENT" } },
+        400,
+      ),
+    );
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("AI_UNAVAILABLE");
+    expect(error.message).toContain("无法处理这张图片");
+    expect(error.upstreamDetail).toContain("INVALID_ARGUMENT");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("redacts the API key if upstream error details echo it", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonFetchResponse(
+        { error: { message: "rejected key test-key for project", status: "PERMISSION_DENIED" } },
+        403,
+      ),
+    );
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("API_KEY_INVALID");
+    expect(error.upstreamDetail).not.toContain("test-key");
+    expect(error.upstreamDetail).toContain("[redacted]");
+  });
+
+  it("retries once on 5xx and succeeds when the second attempt works", async () => {
+    const sleep = vi.fn(async () => undefined);
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonFetchResponse({ error: { message: "unavailable" } }, 503))
+      .mockResolvedValueOnce(jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS)));
+    const provider = createProvider(fetchImpl as unknown as typeof fetch, { sleep });
+    const result = await provider.analyze({ image: VALID_JPEG_DATA_URL, context: makeContext(), language: "zh-CN" });
+    expect(result.title).toBe("豚骨拉面");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up after the configured attempts on persistent 5xx or network errors", async () => {
+    const fetchImpl = vi.fn(async () => jsonFetchResponse({ error: { message: "down" } }, 500));
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("AI_UNAVAILABLE");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    const networkFetch = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    });
+    const networkError = await expectProviderError(
+      createProvider(networkFetch as unknown as typeof fetch).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(networkError.code).toBe("AI_UNAVAILABLE");
+    expect(networkFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts slow requests and reports AI_TIMEOUT without retrying", async () => {
+    const fetchImpl = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        }),
+    );
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch, { timeoutMs: 15 }).analyze({
+        image: VALID_JPEG_DATA_URL,
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("AI_TIMEOUT");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a malformed image data URL before calling the network", async () => {
+    const fetchImpl = vi.fn(async () => jsonFetchResponse(geminiEnvelope(SAMPLE_AI_ANALYSIS)));
+    const error = await expectProviderError(
+      createProvider(fetchImpl as unknown as typeof fetch).analyze({
+        image: "data:image/png;base64,AAAA",
+        context: makeContext(),
+        language: "zh-CN",
+      }),
+    );
+    expect(error.code).toBe("AI_UNAVAILABLE");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("GeminiVisionProvider.followup", () => {
+  it("reuses the image and previous analysis and returns a validated answer", async () => {
+    let sentBody: {
+      contents: Array<{ parts: Array<Record<string, unknown>> }>;
+      generationConfig: Record<string, unknown>;
+      systemInstruction: { parts: Array<{ text: string }> };
+    } | undefined;
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body)) as typeof sentBody;
+      return jsonFetchResponse(geminiEnvelope(SAMPLE_AI_FOLLOWUP));
+    }) as typeof fetch;
+
+    const provider = createProvider(fetchImpl);
+    const result = await provider.followup({
+      image: VALID_JPEG_DATA_URL,
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      question: "这道菜辣吗？",
+      context: makeContext({ targetLanguage: "zh-CN" }),
+    });
+
+    expect(result.answer).toContain("不辣");
+    expect(result.language).toBe("zh-CN");
+    expect(result.warnings).toBeUndefined();
+    expect(result.followUpSuggestions).toEqual(["汤底是怎么做的？"]);
+
+    const body = sentBody!;
+    expect(body.systemInstruction.parts[0]!.text).toContain("follow-up question");
+    expect(body.contents[0]!.parts[0]).toEqual({
+      inlineData: { mimeType: "image/jpeg", data: VALID_JPEG_BASE64 },
+    });
+    const prompt = body.contents[0]!.parts[1]!.text as string;
+    expect(prompt).toContain("<previous_analysis>");
+    expect(prompt).toContain("豚骨拉面");
+    expect(prompt).toContain("这道菜辣吗？");
+    expect(body.generationConfig.responseSchema).toBeTruthy();
+  });
+
+  it("rejects follow-up answers that fail validation", async () => {
+    const fetchImpl = (async () =>
+      jsonFetchResponse(geminiEnvelope({ answer: "", followUpSuggestions: null, warnings: null, language: "zh-CN" }))) as typeof fetch;
+    const error = await expectProviderError(
+      createProvider(fetchImpl).followup({
+        image: VALID_JPEG_DATA_URL,
+        previousResult: SAMPLE_ANALYSIS_RESULT,
+        question: "这道菜辣吗？",
+        context: makeContext(),
+      }),
+    );
+    expect(error.code).toBe("AI_INVALID_RESPONSE");
+  });
+});

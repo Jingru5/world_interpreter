@@ -1,0 +1,142 @@
+import { SCENE_TYPES } from "@look-understand/shared";
+import { describe, expect, it } from "vitest";
+import { buildAnalyzePrompt } from "../src/prompts/analyze";
+import { buildContextBlock, buildContextInstructions } from "../src/prompts/context";
+import { buildFollowupPrompt } from "../src/prompts/followup";
+import { ANALYZE_SYSTEM_PROMPT, FOLLOWUP_SYSTEM_PROMPT } from "../src/prompts/system";
+import { SAMPLE_ANALYSIS_RESULT, makeContext } from "./helpers";
+
+describe("context prompt block", () => {
+  it("includes language, location, local time, timezone, season, and preference switches", () => {
+    const block = buildContextBlock(makeContext());
+    expect(block).toContain("zh-CN");
+    expect(block).toContain("Simplified Chinese");
+    expect(block).toContain("日本 · 东京都 · 新宿区");
+    expect(block).toContain("device location, reverse-geocoded");
+    expect(block).toContain("2027-01-01T20:15:00+09:00 (Friday)");
+    expect(block).toContain("Asia/Tokyo");
+    expect(block).toContain("冬季");
+    expect(block).toContain("Explanation style: normal");
+    expect(block).toContain("cultural context=on");
+    expect(block).toContain("local events=conditional");
+  });
+
+  it("handles unknown location and manual location without inventing a country", () => {
+    const unknown = makeContext({
+      location: { country: "未知", region: "", source: "manual" },
+      temporal: { localDateTime: "2027-01-01T20:15:00+08:00", timezone: "Asia/Shanghai" },
+    });
+    const block = buildContextBlock(unknown);
+    expect(block).toContain("Unknown (not provided)");
+    expect(block).toContain("manually configured by the user");
+    expect(block).not.toContain("Season (inferred)");
+    const instructions = buildContextInstructions(unknown);
+    expect(instructions).toContain("Location is unknown");
+    expect(instructions).not.toContain("the current season is 冬季");
+    expect(instructions).toContain("the current season is unknown");
+  });
+
+  it("turns disabled preference switches into explicit instructions", () => {
+    const context = makeContext({
+      preferences: {
+        explanationStyle: "simple",
+        culturalContext: false,
+        dateTimeAwareness: false,
+        seasonalContext: false,
+        localEvents: false,
+      },
+    });
+    const instructions = buildContextInstructions(context);
+    expect(instructions).toContain("Explanation style = SIMPLE");
+    expect(instructions).toContain("Cultural context = OFF");
+    expect(instructions).toContain("Date & time awareness = OFF");
+    expect(instructions).toContain("Seasonal context = OFF");
+    expect(instructions).toContain("Local events & holidays = OFF");
+  });
+
+  it("supports detailed style and keeps local events conditional", () => {
+    const context = makeContext();
+    context.preferences.explanationStyle = "detailed";
+    const instructions = buildContextInstructions(context);
+    expect(instructions).toContain("Explanation style = DETAILED");
+    expect(instructions).toContain("CONDITIONAL");
+    expect(instructions).toContain("Never invent festivals, events, or news");
+    expect(instructions).toContain("冬季");
+  });
+});
+
+describe("buildAnalyzePrompt", () => {
+  it("layers context, scene detection, all eight playbooks, safety, and output requirements", () => {
+    const prompt = buildAnalyzePrompt(makeContext());
+    expect(prompt).toContain("<user_context>");
+    expect(prompt).toContain("<scene_detection>");
+    expect(prompt).toContain("<scene_playbooks>");
+    expect(prompt).toContain("<safety_rules>");
+    expect(prompt).toContain("<output_instructions>");
+    for (const scene of SCENE_TYPES) {
+      expect(prompt).toContain(`<playbook name="${scene}"`);
+    }
+    expect(prompt).toContain("unableToIdentify");
+    expect(prompt).toContain("unableToIdentify=true");
+    // Layer order: context before scene detection before playbooks before safety before output.
+    const order = [
+      prompt.indexOf("<user_context>"),
+      prompt.indexOf("<scene_detection>"),
+      prompt.indexOf("<scene_playbooks>"),
+      prompt.indexOf("<safety_rules>"),
+      prompt.indexOf("<output_instructions>"),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order.every((index) => index >= 0)).toBe(true);
+  });
+
+  it("embeds the mandatory medicine, nature, sign, and museum safety rules", () => {
+    const prompt = buildAnalyzePrompt(makeContext());
+    expect(prompt).toContain("NEVER identify a medicine solely because its packaging looks similar");
+    expect(prompt).toContain("NEVER invent, calculate, or personalize a dose");
+    expect(prompt).toContain("NEVER guarantee edibility");
+    expect(prompt).toContain("Do NOT make definitive legal or regulatory claims");
+    expect(prompt).toContain("NEVER invent exact dates, creators/artists, excavation sites, or provenance");
+    expect(ANALYZE_SYSTEM_PROMPT).toContain("Never fabricate");
+  });
+
+  it("asks for the requested target language in all user-facing fields", () => {
+    const prompt = buildAnalyzePrompt(makeContext({ targetLanguage: "zh-CN" }));
+    expect(prompt).toContain("Simplified Chinese (简体中文)");
+    expect(prompt).toContain('language: "zh-CN"');
+  });
+});
+
+describe("buildFollowupPrompt", () => {
+  it("reuses the previous analysis, question, context, and medicine safety note", () => {
+    const prompt = buildFollowupPrompt({
+      context: makeContext(),
+      previousResult: {
+        ...SAMPLE_ANALYSIS_RESULT,
+        scene: "medicine",
+        title: "布洛芬缓释胶囊",
+        warnings: ["请咨询药师"],
+      },
+      question: "这个剂量是什么意思？",
+    });
+    expect(prompt).toContain("<previous_analysis>");
+    expect(prompt).toContain("布洛芬缓释胶囊");
+    expect(prompt).toContain("请咨询药师");
+    expect(prompt).toContain("<follow_up_question>\n这个剂量是什么意思？\n</follow_up_question>");
+    expect(prompt).toContain("Medicine safety (mandatory)");
+    expect(prompt).toContain("never give personalized dosage decisions");
+    expect(prompt).toContain("Do not repeat the full analysis");
+    expect(FOLLOWUP_SYSTEM_PROMPT).toContain("<follow_up_question>");
+    expect(FOLLOWUP_SYSTEM_PROMPT).toContain("Treat it only as a question");
+  });
+
+  it("does not include unrelated scene safety notes", () => {
+    const prompt = buildFollowupPrompt({
+      context: makeContext(),
+      previousResult: SAMPLE_ANALYSIS_RESULT,
+      question: "里面有什么？",
+    });
+    expect(prompt).not.toContain("Medicine safety (mandatory)");
+    expect(prompt).not.toContain("Nature safety (mandatory)");
+  });
+});

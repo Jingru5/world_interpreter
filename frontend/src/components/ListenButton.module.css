@@ -1,0 +1,98 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  align-items: flex-start;
+}
+
+.controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 18px 0 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(43, 76, 242, 0.28);
+  background: var(--card);
+  color: var(--accent);
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.button:active {
+  transform: scale(0.97);
+}
+
+.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: 0 12px 24px -14px rgba(43, 76, 242, 0.8);
+}
+
+.stop {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  margin-left: 2px;
+}
+
+.bars i {
+  width: 2.5px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: bars 0.9s ease-in-out infinite;
+}
+
+.bars i:nth-child(1) {
+  height: 7px;
+  animation-delay: 0s;
+}
+
+.bars i:nth-child(2) {
+  height: 13px;
+  animation-delay: 0.15s;
+}
+
+.bars i:nth-child(3) {
+  height: 9px;
+  animation-delay: 0.3s;
+}
+
+.notice {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--amber);
+}
+
+@keyframes bars {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}

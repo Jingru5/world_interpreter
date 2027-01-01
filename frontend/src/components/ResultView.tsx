@@ -1,0 +1,384 @@
+import type { EvidenceLevel, PublicConfig, UserContext } from "@look-understand/shared";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { askFollowup } from "../lib/api";
+import { describeError } from "../lib/errors";
+import { createId, cx, sceneEmoji, sceneLabel } from "../lib/format";
+import type { HistoryEntry } from "../lib/history";
+import type { ResponseFontSize } from "../lib/settings";
+import { BackIcon, CheckIcon, InfoIcon, SendIcon, SparkIcon, WarningIcon } from "./Icons";
+import { ListenButton } from "./ListenButton";
+import styles from "./ResultView.module.css";
+
+export interface ResultViewProps {
+  entry: HistoryEntry;
+  config: PublicConfig;
+  /** Personal Gemini API key saved on this device; empty when not set. */
+  apiKey: string;
+  /** Display-only size for the AI result and follow-up answers. */
+  fontSize: ResponseFontSize;
+  getContext: () => UserContext;
+  onClose: () => void;
+  onOpenSettings?: () => void;
+}
+
+interface Turn {
+  id: string;
+  question: string;
+  pending: boolean;
+  answer?: string;
+  warnings?: string[];
+  error?: string;
+  errorCode?: string;
+  errorHint?: string;
+}
+
+const EVIDENCE_META: Record<EvidenceLevel, { label: string; tone: "good" | "warn" | "low" }> = {
+  high: { label: "识别把握较高", tone: "good" },
+  medium: { label: "部分内容为推断", tone: "warn" },
+  low: { label: "识别不确定，仅供参考", tone: "low" },
+};
+
+/**
+ * Full-screen result renderer. Everything except the fixed chrome (image, badges, sections, warnings,
+ * follow-up chips) is rendered dynamically from the structured AnalysisResult — no per-scene templates.
+ */
+export function ResultView({ entry, config, apiKey, fontSize, getContext, onClose, onOpenSettings }: ResultViewProps) {
+  const { result, imageDataUrl } = entry;
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [composerError, setComposerError] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>(result.followUpSuggestions ?? []);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    // Only follow the thread once the user has asked something; on open, show the result from the top.
+    if (turns.length === 0 && !sending) return;
+    endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
+  }, [turns.length, sending]);
+
+  const ask = useCallback(
+    async (turnId: string, question: string) => {
+      setSending(true);
+      try {
+        const { answer } = await askFollowup(
+          {
+            image: imageDataUrl,
+            previousResult: result,
+            question,
+            context: getContext(),
+          },
+          { apiKey },
+        );
+        setTurns((previous) =>
+          previous.map((turn) =>
+            turn.id === turnId
+              ? {
+                  id: turn.id,
+                  question: turn.question,
+                  pending: false,
+                  answer: answer.answer,
+                  ...(answer.warnings && answer.warnings.length > 0 ? { warnings: answer.warnings } : {}),
+                }
+              : turn,
+          ),
+        );
+        // Keep the previous chips when the model does not propose new questions.
+        if (answer.followUpSuggestions && answer.followUpSuggestions.length > 0) {
+          setSuggestions(answer.followUpSuggestions);
+        }
+      } catch (error) {
+        const info = describeError(error, "followup");
+        setTurns((previous) =>
+          previous.map((turn) =>
+            turn.id === turnId
+              ? {
+                  id: turn.id,
+                  question: turn.question,
+                  pending: false,
+                  error: info.message,
+                  errorCode: info.code,
+                  ...(info.hint ? { errorHint: info.hint } : {}),
+                }
+              : turn,
+          ),
+        );
+      } finally {
+        setSending(false);
+      }
+    },
+    [apiKey, getContext, imageDataUrl, result],
+  );
+
+  const submitQuestion = useCallback(
+    (raw: string) => {
+      const question = raw.trim();
+      if (!question || sending) return;
+      if (question.length > config.maxQuestionLength) {
+        setComposerError(`问题不能超过 ${config.maxQuestionLength} 个字。`);
+        return;
+      }
+      setComposerError(null);
+      setInput("");
+      const turnId = createId();
+      setTurns((previous) => [...previous, { id: turnId, question, pending: true }]);
+      void ask(turnId, question);
+    },
+    [ask, config.maxQuestionLength, sending],
+  );
+
+  const retryTurn = useCallback(
+    (turn: Turn) => {
+      if (sending) return;
+      setTurns((previous) =>
+        previous.map((item) => (item.id === turn.id ? { id: item.id, question: item.question, pending: true } : item)),
+      );
+      void ask(turn.id, turn.question);
+    },
+    [ask, sending],
+  );
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    submitQuestion(input);
+  };
+
+  const evidence = EVIDENCE_META[result.evidenceLevel];
+  const languageLabel = config.targetLanguages.find((language) => language.code === result.language)?.label;
+  const canSend = !sending && input.trim().length > 0;
+
+  return (
+    <div
+      className={styles.overlay}
+      data-font-size={fontSize}
+      role="dialog"
+      aria-modal="true"
+      aria-label="识别结果"
+    >
+      <header className={styles.topBar}>
+        <button type="button" className={styles.backButton} onClick={onClose}>
+          <BackIcon width={20} height={20} />
+          <span>返回</span>
+        </button>
+        <span className={styles.topTitle}>识别结果</span>
+        <span className={styles.topSpacer} aria-hidden="true" />
+      </header>
+
+      <div className={styles.scroll}>
+        <div className={styles.content}>
+          <figure className={styles.imageCard}>
+            <img src={imageDataUrl} alt={result.title} className={styles.image} />
+            <figcaption className={styles.sceneBadge}>
+              <span aria-hidden="true">{sceneEmoji(result.scene)}</span>
+              {sceneLabel(result.scene)}
+            </figcaption>
+          </figure>
+
+          <div className={styles.metaRow}>
+            <span className={cx(styles.evidence, styles[evidence.tone])}>
+              {evidence.tone === "good" ? (
+                <CheckIcon width={14} height={14} />
+              ) : (
+                <InfoIcon width={14} height={14} />
+              )}
+              {evidence.label}
+            </span>
+            <span className={styles.confidence}>AI 自评置信度约 {Math.round(result.sceneConfidence * 100)}%</span>
+          </div>
+
+          <header className={styles.heading}>
+            <h1 className={styles.title}>{result.title}</h1>
+            {result.subtitle ? <p className={styles.subtitle}>{result.subtitle}</p> : null}
+          </header>
+
+          {result.detectedObjects.length > 0 ? (
+            <ul className={styles.objects} aria-label="画面中识别到的对象">
+              {result.detectedObjects.map((item, index) => (
+                <li key={`${index}-${item}`}>{item}</li>
+              ))}
+            </ul>
+          ) : null}
+
+          {result.originalText ? (
+            <section className={styles.textCard} aria-label="原文与译文">
+              <div className={styles.textRow}>
+                <span className={styles.textLabel}>原文</span>
+                <p className={styles.original}>{result.originalText}</p>
+              </div>
+              {result.translation ? (
+                <div className={cx(styles.textRow, styles.translationRow)}>
+                  <span className={styles.textLabel}>{languageLabel ? `译文 · ${languageLabel}` : "译文"}</span>
+                  <p className={styles.translation}>{result.translation}</p>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          <p className={styles.summary}>{result.summary}</p>
+
+          <ListenButton result={result} />
+
+          {result.sections.length > 0 ? (
+            <div className={styles.sections}>
+              {result.sections.map((section, index) => (
+                <section className={styles.sectionCard} key={`${index}-${section.heading}`}>
+                  <span className={styles.sectionNumber} aria-hidden="true">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <div className={styles.sectionBody}>
+                    <h2 className={styles.sectionHeading}>{section.heading}</h2>
+                    <p className={styles.sectionContent}>{section.content}</p>
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : null}
+
+          {result.warnings && result.warnings.length > 0 ? (
+            <aside className={styles.warnings} aria-label="注意事项">
+              <div className={styles.warningsHead}>
+                <WarningIcon width={18} height={18} />
+                <h2>注意事项</h2>
+              </div>
+              <ul>
+                {result.warnings.map((warning, index) => (
+                  <li key={`${index}-${warning}`}>{warning}</li>
+                ))}
+              </ul>
+            </aside>
+          ) : null}
+
+          <section className={styles.followUp} aria-labelledby="followup-heading">
+            <div className={styles.followUpHead}>
+              <h2 id="followup-heading" className={styles.followUpTitle}>
+                还想了解什么？
+              </h2>
+              <span className={styles.followUpSub}>AI 会结合这张图片回答</span>
+            </div>
+
+            {suggestions.length > 0 ? (
+              <div className={styles.chips} role="group" aria-label="推荐追问">
+                {suggestions.map((suggestion, index) => (
+                  <button
+                    key={`${index}-${suggestion}`}
+                    type="button"
+                    className={styles.chip}
+                    onClick={() => submitQuestion(suggestion)}
+                    disabled={sending}
+                  >
+                    <SparkIcon width={14} height={14} />
+                    <span>{suggestion}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {turns.length > 0 ? (
+              <ol className={styles.thread} aria-label="追问记录">
+                {turns.map((turn) => (
+                  <li key={turn.id} className={styles.turn}>
+                    <p className={styles.question}>{turn.question}</p>
+                    {turn.pending ? (
+                      <div className={styles.thinking} role="status">
+                        <span />
+                        <span />
+                        <span />
+                        <em>正在思考…</em>
+                      </div>
+                    ) : turn.error ? (
+                      <div className={styles.turnError} role="alert">
+                        <p>{turn.error}</p>
+                        {turn.errorHint ? <p className={styles.turnErrorHint}>{turn.errorHint}</p> : null}
+                        <div className={styles.turnErrorActions}>
+                          {onOpenSettings &&
+                          (turn.errorCode === "API_KEY_REQUIRED" || turn.errorCode === "API_KEY_INVALID") ? (
+                            <button
+                              type="button"
+                              className={styles.settingsButton}
+                              onClick={onOpenSettings}
+                              disabled={sending}
+                            >
+                              前往设置
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={styles.retryButton}
+                            onClick={() => retryTurn(turn)}
+                            disabled={sending}
+                          >
+                            重试
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className={styles.answer}>{turn.answer}</p>
+                        {turn.warnings && turn.warnings.length > 0 ? (
+                          <ul className={styles.turnWarnings}>
+                            {turn.warnings.map((warning, index) => (
+                              <li key={`${index}-${warning}`}>{warning}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+
+            <div ref={endRef} />
+          </section>
+
+          <footer className={styles.disclaimer}>
+            <p>{config.aiDisclosure}</p>
+            <p>
+              AI 生成的内容可能有误，请结合实际情况判断；医疗、用药、法律与安全相关信息请以实物说明或专业人士意见为准。
+            </p>
+          </footer>
+        </div>
+      </div>
+
+      <form className={styles.composer} onSubmit={handleSubmit} aria-label="追问输入">
+        {composerError ? (
+          <p className={styles.composerError} role="alert">
+            {composerError}
+          </p>
+        ) : null}
+        <div className={styles.composerRow}>
+          <input
+            type="text"
+            className={styles.composerInput}
+            value={input}
+            onChange={(event) => {
+              setInput(event.target.value);
+              if (composerError) setComposerError(null);
+            }}
+            placeholder="追问关于这张图片的问题…"
+            aria-label="输入追问"
+            maxLength={config.maxQuestionLength}
+            enterKeyHint="send"
+            autoComplete="off"
+          />
+          <button type="submit" className={styles.sendButton} disabled={!canSend} aria-label="发送追问">
+            <SendIcon width={18} height={18} />
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

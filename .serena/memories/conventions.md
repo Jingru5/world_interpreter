@@ -1,0 +1,39 @@
+# Conventions & invariants
+
+## 隐私 / 安全（不可回退）
+- BYOK：用户 Gemini 密钥只保存在本机 `localStorage["lu.settings.v1"].apiKey`；每次请求通过 `x-gemini-api-key` 请求头发给 Worker，Worker 仅用于该次上游 Gemini 调用（`x-goog-api-key`）。密钥**绝不**进入请求体、URL、Cookie、日志、错误信息、`UserContext`、Prompt 或历史；Worker 不保存、不回显；没有服务端兜底密钥（不要恢复 `GEMINI_API_KEY`）。
+- `/api/analyze`、`/api/followup`、`/api/verify-key` 都先读密钥：缺失/空白 → 401 `API_KEY_REQUIRED`；格式不符（`shared/src/apiKey.ts`：20–200 位 `[A-Za-z0-9_-]`）→ 401 `API_KEY_INVALID`；两者都在限流之前且不消耗客户端额度。前端 `requireApiKey` 也会在发请求前本地抛出同名 `ApiClientError`。
+- 上游无效密钥（401/403、`API_KEY_INVALID` 标记、消息匹配 `/API_KEY_INVALID|API key not valid/i`）统一映射 401 `API_KEY_INVALID`；任何上游/错误细节经 `redactSecret(text, secret)` 脱敏。`/api/health` 不泄露密钥或上游细节（只有 `{status:"ok", time}`）。
+- 日志只记 route、requestId、outcome、status、durationMs、token 用量、图片字节数、scene 等元数据；**禁止**记录图片、问题文本、AI 内容、位置、密钥。`UserContext` 永不包含经纬度。
+- Worker 不持久化图片或 AI 结果；历史仅存浏览器 IndexedDB（最多 30 条），设置存 `localStorage["lu.settings.v1"]`。
+- 定位：自动定位默认开启，但只在用户点「获取当前位置」或 Permissions API 已显示 `granted` 时读取；坐标四舍五入到 2 位小数后只用于 BigDataCloud 反向地理编码（localityLanguage=zh），不存储/不上传坐标。位置优先级：锁定手动 > 自动检测 > 旧手动 > 过期自动 > 未知（`{country:"未知",region:"",source:"manual"}`）。
+- 时间/季节来自设备时钟与时区；南半球国家用反转季节列表；国家未知时省略 `season`。
+- 用户密钥注意事项（README 与设置页均有）：localStorage 在设备解锁时可被读取；建议专用 Google Cloud 项目 + 配额/预算；不要设 HTTP referrer / IP 限制（Worker 转发）；HTTPS 必需。
+
+## API / Worker
+- 响应 envelope：`{ok:true,data,meta?}` / `{ok:false,error:{code,message,retryAfterSeconds?}}`；全部带 `Cache-Control: no-store` 与 `X-Request-Id`；错误 message 始终为简体中文、不暴露内部细节。`meta` 只有 `{requestId}`。
+- 错误码：`API_KEY_REQUIRED` 401、`API_KEY_INVALID` 401、INVALID_REQUEST 400、INVALID_IMAGE 400、IMAGE_TOO_LARGE 413、PAYLOAD_TOO_LARGE 413、IMAGE_UNCLEAR 422、AI_BLOCKED 422、RATE_LIMITED 429、QUOTA_EXCEEDED 429、AI_UNAVAILABLE 502、AI_TIMEOUT 504、AI_INVALID_RESPONSE 502、NOT_FOUND 404、INTERNAL 500；前端另有 NETWORK_ERROR / TIMEOUT / ABORTED / BAD_RESPONSE。无 `AI_NOT_CONFIGURED`、无 `remainingDaily`、无日/全局限流。
+- 请求体上限 6MB；图片只收 jpeg/png/webp data URL 且校验 magic bytes。仅客户端限流（hash IP 固定窗口 8 RPM，`analyze`/`followup`/`verify-key` 共用，isolate 内存）。
+- CORS：allowlist 回 `Access-Control-Allow-Origin`；`access-control-allow-headers: content-type, x-gemini-api-key`；OPTIONS 预检 204。
+- Gemini：默认 `gemini-3.8-flash` + `thinkingLevel: low`；`POST {base}/v1beta/models/{model}:generateContent`，header `x-goog-api-key`；结构化输出用 `responseMimeType: application/json` + `responseSchema`（`worker/src/ai/responseSchemas.ts`，全属性 required，可空项用 nullable 再由 Zod 归一化）；**不要**发送 temperature/top_p/top_k；过滤 `thought: true` 的 parts；只对网络错误/5xx/408 最多重试 1 次（总 attempts=2）；超时默认 45s。映射 blocked/finishReason → AI_BLOCKED / IMAGE_UNCLEAR 等。验证密钥走轻量 `GET {base}/v1beta/models/{encoded-model}`（`verifyGeminiApiKey`，不发送图片）。
+- Provider 抽象 `VisionProvider.analyze({image, context, language})` / `.followup({image, previousResult, question, context})`，与前端及 Hono 解耦；`createApp` 支持注入 `fetchImpl, now, sleep, logger, createProvider(config, apiKey)`（真实 `GeminiVisionProvider` 每请求按用户 key 新建）。
+- 动态渲染：没有任何按场景硬编码的结果模板；场景只影响 emoji/标签展示与 prompt 安全规则。医药/自然/标识/博物馆等内容提示词要求谨慎并标注不确定性。
+
+## 前端
+- 设置键 `lu.settings.v1`；`Settings` 含 `apiKey`（仅保留格式合法的 key）、`responseFontSize`（`"normal" | "large" | "xlarge"`，默认 normal，仅显示用，不发给 AI）；`loadSettings` 对未知/损坏字段回退默认。公开配置通过 `/api/config` 获取并与 `DEFAULT_PUBLIC_CONFIG` 合并；API 基础地址来自 `import.meta.env.VITE_API_BASE_URL ?? ""`。
+- API 客户端：`analyzeImage(input, { apiKey, ...requestOptions })`、`askFollowup(input, { apiKey, ... })`、`verifyApiKey(apiKey, options?)`（GET `/api/verify-key`，无 body）；只把 key 放 `API_KEY_HEADER`，`requireApiKey` 先 trim+校验格式；错误码与 Worker 对齐。
+- 结果字号：`ResultView` 根节点 `data-font-size={fontSize}`（dialog aria-label="识别结果"）；CSS 用 `.overlay[data-font-size="large"|"xlarge"] .title/.answer/...` 放大 AI 标题、原文/译文、摘要、分节、注意事项、追问问题/回答/错误/建议、输入框等（base→large ≈+18%，xlarge ≈+38%）。设置页「字体大小」卡片（radiogroup `aria-label="AI 回复字体大小"`，选项 标准/大号/特大，预览 `aria-label="字号预览"` 带 `data-size`）。
+- 密钥缺失/无效错误（`API_KEY_REQUIRED`/`API_KEY_INVALID`）在 `describeError` 中不可重试，hint 指向「设置 → AI 密钥」。`TranslatePage` 无 key 时显示 `role=status` 横幅 + 「前往设置」；`AnalyzingView` 密钥错误标题「需要设置 AI 密钥」+ 前往设置/换一张；`ResultView` 追问错误显示前往设置（密钥错误时）+ 重试。`App.openSettings` 关闭结果层并切到设置标签。
+- `getUserMedia` 流必须在关闭/离开/完成时释放；覆盖层打开时锁定 body 滚动；`ResultView` 警告区 `<aside aria-label="注意事项">`，追问记录 `<ol aria-label="追问记录">`，推荐追问 `role=group aria-label="推荐追问"`。
+- 追问返回无新建议时保留上一轮建议；结果页只在用户发起追问后才 `scrollIntoView`。
+- TTS：`SpeechSynthesisUtterance` `zh-CN`，语音打分 zh-CN > zh-Hans > zh-SG > 任意 zh；无中文语音时提示；卸载时 cancel。
+- PWA：`injectRegister:false`，`main.tsx` 调 `registerSW({immediate:true})`；无 `runtimeCaching`；`navigateFallbackDenylist:[/^\/api\//]`；manifest 全屏 standalone/portrait/#F5F1E8。
+
+## 测试约定（踩过的坑）
+- 文件选择测试用 `userEvent.setup({ applyAccept: false })` 绕过 accept 过滤（不是第三参数）。
+- `frontend/src/test/setup.ts` 无条件 stub `URL.createObjectURL/revokeObjectURL`（jsdom 31 + Vitest 读不了 blob）；每个测试后 cleanup + 清 localStorage；`restoreMocks: true`、`css: false`。`SettingsPage` 测试里同名 radio（解释风格与字体大小的「标准」）需用 `within(radiogroup)` 限定。
+- 需要完整 `ImagePolicy` 时用 `DEFAULT_PUBLIC_CONFIG.image`（含 `maxUploadBytes`），不要用 `IMAGE_POLICY`。
+- 测试文件被 `tsc` 严格检查（noUnusedLocals、noUncheckedIndexedAccess），测试代码也要类型干净；IndexedDB 测试用 `fake-indexeddb`。
+- Worker 测试辅助在 `worker/test/helpers.ts`：`TEST_API_KEY`、`TEST_INVALID_API_KEY`、`apiKeyHeaders`、`authPost`、`authGet`、`makeEnv()`（无服务端 key）。
+- 某些组合测试（如压缩映射）用内存 stub fetch / 假恒等压缩模块 `vi.mock`；集成测试在 `frontend/src/App.test.tsx`。
+- 工具限制：`write` 单次内容过大会失败（约 7–8K 字符），大文件分块写；PowerShell 复杂 Node 脚本用单引号 here-string 管道给 `node -`。

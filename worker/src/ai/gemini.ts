@@ -1,0 +1,433 @@
+import type { AnalysisResult, FollowupResult } from "@look-understand/shared";
+import { DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_GEMINI_BASE_URL } from "../config";
+import { buildAnalyzePrompt } from "../prompts/analyze";
+import { buildFollowupPrompt } from "../prompts/followup";
+import { ANALYZE_SYSTEM_PROMPT, FOLLOWUP_SYSTEM_PROMPT } from "../prompts/system";
+import {
+  aiAnalysisSchema,
+  aiFollowupResultSchema,
+  toAnalysisResult,
+  toFollowupResult,
+} from "../schemas/analysis";
+import { parseImageDataUrl } from "../utils/image";
+import { VisionProviderError } from "./errors";
+import { GEMINI_MESSAGES, readGeminiErrorInfo, redactSecret } from "./geminiHttp";
+import { geminiAnalysisResponseSchema, geminiFollowupResponseSchema } from "./responseSchemas";
+import type { AnalyzeInput, FollowupInput, VisionProvider } from "./VisionProvider";
+
+export interface GeminiUsage {
+  kind: "analyze" | "followup";
+  model: string;
+  promptTokens: number;
+  candidateTokens: number;
+  totalTokens: number;
+  durationMs: number;
+}
+
+export interface GeminiVisionProviderOptions {
+  apiKey: string;
+  model: string;
+  /** "minimal" | "low" | "medium" | "high"; empty/undefined omits thinkingConfig. */
+  thinkingLevel?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  onUsage?: (usage: GeminiUsage) => void;
+  now?: () => number;
+}
+
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+}
+
+interface GeminiCandidate {
+  content?: { parts?: GeminiPart[] };
+  finishReason?: string;
+}
+
+interface GeminiResponse {
+  candidates?: GeminiCandidate[];
+  promptFeedback?: { blockReason?: string };
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    totalTokenCount?: number;
+  };
+  error?: { code?: number; message?: string; status?: string };
+}
+
+interface GenerateRequest {
+  kind: "analyze" | "followup";
+  imageDataUrl: string;
+  systemInstruction: string;
+  prompt: string;
+  responseSchema: unknown;
+}
+
+const BLOCKED_FINISH_REASONS = new Set([
+  "SAFETY",
+  "RECITATION",
+  "BLOCKLIST",
+  "PROHIBITED_CONTENT",
+  "SPII",
+  "IMAGE_SAFETY",
+]);
+
+const MESSAGES = {
+  invalidKey: GEMINI_MESSAGES.invalidKey,
+  quota: GEMINI_MESSAGES.quota,
+  unavailable: GEMINI_MESSAGES.unavailable,
+  badImage: "AI 服务暂时无法处理这张图片，请换一张照片或稍后再试。",
+  timeout: GEMINI_MESSAGES.timeout,
+  blocked: "AI 无法分析这张图片，请更换一张图片重试。",
+  invalid: "AI 返回的结果不完整，请重试。",
+  unclear:
+    "这张图片不够清晰，无法可靠识别。请保持手机稳定、靠近拍摄对象，并在光线充足的环境下重试。",
+} as const;
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, 300);
+  return String(error).slice(0, 300);
+}
+
+function parseJsonLoose(text: string): unknown {
+  const trimmed = text.trim();
+  const candidates: string[] = [trimmed];
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  if (fence?.[1]) candidates.push(fence[1].trim());
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace > 0 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
+  }
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate) as unknown;
+    } catch {
+      // try next candidate
+    }
+  }
+  return undefined;
+}
+
+function summarizeIssues(error: { issues: Array<{ path: PropertyKey[]; message: string }> }): string {
+  return error.issues
+    .slice(0, 5)
+    .map((issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`)
+    .join("; ")
+    .slice(0, 500);
+}
+
+/**
+ * Google Gemini implementation of VisionProvider (Gemini Developer API, `generateContent`).
+ * Uses structured output (`responseMimeType: application/json` + `responseSchema`) and validates
+ * every response with Zod before exposing it to callers.
+ */
+export class GeminiVisionProvider implements VisionProvider {
+  private readonly apiKey: string;
+  private readonly model: string;
+  private readonly thinkingLevel: string;
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+  private readonly maxAttempts: number;
+  private readonly retryDelayMs: number;
+  private readonly fetchImpl: typeof fetch;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly onUsage?: (usage: GeminiUsage) => void;
+  private readonly now: () => number;
+
+  constructor(options: GeminiVisionProviderOptions) {
+    this.apiKey = options.apiKey;
+    this.model = options.model;
+    this.thinkingLevel = options.thinkingLevel?.trim() ?? "";
+    this.baseUrl = (options.baseUrl ?? DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, "");
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.maxAttempts = Math.max(1, options.maxAttempts ?? 2);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 400);
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    this.sleep = options.sleep ?? defaultSleep;
+    this.onUsage = options.onUsage;
+    this.now = options.now ?? Date.now;
+  }
+
+  async analyze(input: AnalyzeInput): Promise<AnalysisResult> {
+    const { raw } = await this.generateJson({
+      kind: "analyze",
+      imageDataUrl: input.image,
+      systemInstruction: ANALYZE_SYSTEM_PROMPT,
+      prompt: buildAnalyzePrompt(input.context),
+      responseSchema: geminiAnalysisResponseSchema,
+    });
+
+    const parsed = aiAnalysisSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+        upstreamDetail: `Analysis schema mismatch: ${summarizeIssues(parsed.error)}`,
+      });
+    }
+    if (parsed.data.unableToIdentify) {
+      throw new VisionProviderError("IMAGE_UNCLEAR", MESSAGES.unclear);
+    }
+    return toAnalysisResult(parsed.data, input.language);
+  }
+
+  async followup(input: FollowupInput): Promise<FollowupResult> {
+    const { raw } = await this.generateJson({
+      kind: "followup",
+      imageDataUrl: input.image,
+      systemInstruction: FOLLOWUP_SYSTEM_PROMPT,
+      prompt: buildFollowupPrompt({
+        context: input.context,
+        previousResult: input.previousResult,
+        question: input.question,
+      }),
+      responseSchema: geminiFollowupResponseSchema,
+    });
+
+    const parsed = aiFollowupResultSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+        upstreamDetail: `Follow-up schema mismatch: ${summarizeIssues(parsed.error)}`,
+      });
+    }
+    return toFollowupResult(parsed.data, input.context.targetLanguage);
+  }
+
+  /** Visible for tests: builds the JSON request body sent to Gemini. */
+  buildRequestBody(request: Omit<GenerateRequest, "imageDataUrl">, image: { mimeType: string; base64: string }): Record<string, unknown> {
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: "application/json",
+      responseSchema: request.responseSchema,
+    };
+    if (this.thinkingLevel) {
+      generationConfig.thinkingConfig = { thinkingLevel: this.thinkingLevel };
+    }
+    return {
+      systemInstruction: { parts: [{ text: request.systemInstruction }] },
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { inlineData: { mimeType: image.mimeType, data: image.base64 } },
+            { text: request.prompt },
+          ],
+        },
+      ],
+      generationConfig,
+    };
+  }
+
+  private async generateJson(request: GenerateRequest): Promise<{ raw: unknown }> {
+    const image = parseImageDataUrl(request.imageDataUrl);
+    if (!image) {
+      throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.badImage, {
+        upstreamDetail: "Provider received an invalid image data URL",
+      });
+    }
+
+    const url = `${this.baseUrl}/v1beta/models/${this.model
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}:generateContent`;
+    const body = JSON.stringify(
+      this.buildRequestBody(request, { mimeType: image.mimeType, base64: image.base64 }),
+    );
+
+    let lastError: VisionProviderError | undefined;
+    const startedAt = this.now();
+
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, this.timeoutMs);
+
+      let response: Response;
+      try {
+        response = await this.fetchImpl(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-goog-api-key": this.apiKey,
+          },
+          body,
+          signal: controller.signal,
+        });
+      } catch (error) {
+        clearTimeout(timer);
+        if (timedOut) {
+          throw new VisionProviderError("AI_TIMEOUT", MESSAGES.timeout, {
+            cause: error,
+            upstreamDetail: "Gemini request timed out",
+          });
+        }
+        lastError = new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+          cause: error,
+          upstreamDetail: redactSecret(describeError(error), this.apiKey),
+        });
+        if (attempt < this.maxAttempts) {
+          await this.sleep(this.retryDelayMs * attempt);
+          continue;
+        }
+        throw lastError;
+      }
+      clearTimeout(timer);
+
+      if (response.ok) {
+        let payload: GeminiResponse;
+        try {
+          payload = (await response.json()) as GeminiResponse;
+        } catch (error) {
+          throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+            cause: error,
+            upstreamStatus: response.status,
+            upstreamDetail: "Gemini response was not valid JSON",
+          });
+        }
+        return { raw: this.extractStructuredPayload(payload, request.kind, this.now() - startedAt) };
+      }
+
+      const errorInfo = await this.readErrorInfo(response);
+
+      if (response.status === 429) {
+        throw new VisionProviderError("QUOTA_EXCEEDED", MESSAGES.quota, {
+          upstreamStatus: 429,
+          upstreamDetail: errorInfo.message,
+          retryAfterSeconds: errorInfo.retryAfterSeconds,
+        });
+      }
+      if (errorInfo.apiKeyInvalid) {
+        throw new VisionProviderError("API_KEY_INVALID", MESSAGES.invalidKey, {
+          upstreamStatus: response.status,
+          upstreamDetail: errorInfo.message,
+        });
+      }
+      if (response.status === 404) {
+        throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+          upstreamStatus: response.status,
+          upstreamDetail: errorInfo.message,
+        });
+      }
+      if (response.status === 408 || response.status >= 500) {
+        lastError = new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+          upstreamStatus: response.status,
+          upstreamDetail: errorInfo.message,
+        });
+        if (attempt < this.maxAttempts) {
+          await this.sleep(this.retryDelayMs * attempt);
+          continue;
+        }
+        throw lastError;
+      }
+      // Other 4xx responses (e.g. 400 INVALID_ARGUMENT) are not retried.
+      throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.badImage, {
+        upstreamStatus: response.status,
+        upstreamDetail: errorInfo.message,
+      });
+    }
+
+    throw (
+      lastError ??
+      new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+        upstreamDetail: "Gemini request failed without a response",
+      })
+    );
+  }
+
+  private extractStructuredPayload(
+    payload: GeminiResponse,
+    kind: GenerateRequest["kind"],
+    durationMs: number,
+  ): unknown {
+    this.recordUsage(payload, kind, durationMs);
+
+    if (payload.error) {
+      throw new VisionProviderError("AI_UNAVAILABLE", MESSAGES.unavailable, {
+        upstreamDetail: redactSecret(
+          `Gemini error payload: ${String(payload.error.message ?? payload.error.status ?? "unknown").slice(0, 300)}`,
+          this.apiKey,
+        ),
+      });
+    }
+
+    const blockReason = payload.promptFeedback?.blockReason;
+    if (blockReason && blockReason !== "BLOCK_REASON_UNSPECIFIED") {
+      throw new VisionProviderError("AI_BLOCKED", MESSAGES.blocked, {
+        upstreamDetail: `promptFeedback.blockReason=${blockReason}`,
+      });
+    }
+
+    const candidate = payload.candidates?.[0];
+    if (!candidate) {
+      throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+        upstreamDetail: "Gemini response contained no candidates",
+      });
+    }
+
+    const finishReason = candidate.finishReason ?? "";
+    if (BLOCKED_FINISH_REASONS.has(finishReason)) {
+      throw new VisionProviderError("AI_BLOCKED", MESSAGES.blocked, {
+        upstreamDetail: `finishReason=${finishReason}`,
+      });
+    }
+    if (finishReason && finishReason !== "STOP") {
+      throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+        upstreamDetail: `finishReason=${finishReason}`,
+      });
+    }
+
+    const text = (candidate.content?.parts ?? [])
+      .filter((part): part is GeminiPart & { text: string } => typeof part?.text === "string" && part.thought !== true)
+      .map((part) => part.text)
+      .join("")
+      .trim();
+
+    if (!text) {
+      throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+        upstreamDetail: "Gemini response contained no text parts",
+      });
+    }
+
+    const raw = parseJsonLoose(text);
+    if (raw === undefined) {
+      throw new VisionProviderError("AI_INVALID_RESPONSE", MESSAGES.invalid, {
+        upstreamDetail: "Gemini output was not parseable JSON",
+      });
+    }
+    return raw;
+  }
+
+  private async readErrorInfo(
+    response: Response,
+  ): Promise<{ message: string; apiKeyInvalid: boolean; retryAfterSeconds?: number }> {
+    const info = await readGeminiErrorInfo(response);
+    return { ...info, message: redactSecret(info.message, this.apiKey) };
+  }
+
+  private recordUsage(payload: GeminiResponse, kind: GenerateRequest["kind"], durationMs: number): void {
+    if (!this.onUsage) return;
+    const usage = payload.usageMetadata;
+    try {
+      this.onUsage({
+        kind,
+        model: this.model,
+        promptTokens: usage?.promptTokenCount ?? 0,
+        candidateTokens: usage?.candidatesTokenCount ?? 0,
+        totalTokens: usage?.totalTokenCount ?? 0,
+        durationMs,
+      });
+    } catch {
+      // Usage logging must never break an AI request.
+    }
+  }
+}
